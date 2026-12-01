@@ -20,6 +20,30 @@ mailbox server (mynetworks) --SMTP 25/587--> relay Postfix --out1..outN (bind IP
 - DKIM opsional: default ditandatangani di mailbox server upstream; bila selector dan key
   diisi saat deploy, relay ikut menandatangani via OpenDKIM.
 
+## Clone
+
+Repo ini public, bisa di-clone tanpa login GitHub. Jalankan di server relay (Ubuntu 22.04) sebagai root:
+
+```bash
+apt-get install -y git
+git clone https://github.com/fahry2708/relay-postfix.git /root/relay-postfix
+cd /root/relay-postfix
+```
+
+Jalankan script **dari folder repo** (atau dengan path lengkapnya), karena `recipient_blocklist.txt`
+dan `relay-fullbox-purge.sh` dibaca dari folder yang sama dengan `deploy_full_relay-update.sh`.
+Kalau script disalin sendirian, kedua fitur itu dilewati.
+
+Update ke versi terbaru lalu deploy ulang (aman, script idempotent):
+
+```bash
+cd /root/relay-postfix && git pull
+sudo bash deploy_full_relay-update.sh
+```
+
+Tanpa git: `curl -L https://github.com/fahry2708/relay-postfix/archive/refs/heads/main.tar.gz | tar xz`
+(folder hasilnya `relay-postfix-main`).
+
 ## Pemakaian
 
 ```bash
