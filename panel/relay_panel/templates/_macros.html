@@ -1,0 +1,35 @@
+{% macro icon(name, cls='') -%}
+<svg class="ic {{ cls }}" aria-hidden="true"><use href="#i-{{ name }}"/></svg>
+{%- endmacro %}
+
+{% macro pager(page, pages, qs) -%}
+{% if pages > 1 %}
+<div class="pager">
+  {% if page > 1 %}<a class="btn ghost" href="{{ page_url(qs, page - 1) }}">&larr; Sebelumnya</a>{% else %}<span></span>{% endif %}
+  <span class="muted">Halaman <b>{{ page }}</b> dari {{ pages }}</span>
+  {% if page < pages %}<a class="btn ghost" href="{{ page_url(qs, page + 1) }}">Berikutnya &rarr;</a>{% else %}<span></span>{% endif %}
+</div>
+{% endif %}
+{%- endmacro %}
+
+{% macro status(st) -%}
+<span class="pill st-{{ st }}">{{ STATUS_LABEL.get(st, st) }}</span>
+{%- endmacro %}
+
+{% macro cat(c) -%}
+{% if c %}<span class="pill cat-{{ c }}">{{ CATEGORY_LABELS.get(c, c) }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro csrf(s) -%}<input type="hidden" name="csrf" value="{{ s.csrf }}">{%- endmacro %}
+
+{% macro empty(text, ic='inbox') -%}
+<div class="empty">{{ icon(ic) }}<span>{{ text }}</span></div>
+{%- endmacro %}
+
+{% macro kpi(href, ic, tone, value, label, note='') -%}
+<a class="kpi {{ tone }}" href="{{ href }}">
+  <span class="kpi-ic">{{ icon(ic) }}</span>
+  <span class="kpi-body"><span class="kpi-label">{{ label }}</span><b class="kpi-value">{{ value }}</b>
+    {% if note %}<span class="kpi-note">{{ note }}</span>{% endif %}</span>
+</a>
+{%- endmacro %}

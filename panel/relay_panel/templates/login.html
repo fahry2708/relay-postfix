@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Masuk · Panel Relay</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login">
+{% include "_icons.html" %}
+{% from "_macros.html" import icon %}
+<form method="post" action="/login" class="card loginbox">
+  <div class="brandrow"><span class="logo">{{ icon('send') }}</span>
+    <div><h1>Panel Relay</h1><p>Masuk untuk memantau dan mengelola relay email</p></div></div>
+  {% if err %}<div class="toast bad">{{ icon('alert') }}<span>{{ err }}</span></div>{% endif %}
+  <label>Username<input name="username" autocomplete="username" required autofocus></label>
+  <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+  <button class="primary">Masuk</button>
+</form>
+</body>
+</html>

@@ -9,7 +9,7 @@ set -euo pipefail
 
 [ "$(id -u)" -eq 0 ] || { echo "ERROR: jalankan sebagai root." >&2; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd)
-for f in postfix_relay.mtail rspamd_relay.mtail relay-metrics.sh relay-alert.sh relay-deadlist.sh relay-alert.conf.example grafana-relay-dashboard.json; do
+for f in postfix_relay.mtail rspamd_relay.mtail relay-metrics.sh relay-alert.sh relay-deadlist.sh relay-alert.conf.example grafana-relay-dashboard.json nginx-site.sh; do
   [ -f "$HERE/$f" ] || { echo "ERROR: $HERE/$f tidak ada." >&2; exit 1; }
 done
 
@@ -253,108 +253,10 @@ if ! curl -s -o /dev/null -w '%{http_code}' -u "admin:$(cat /root/.grafana_admin
 fi
 
 # ---------- Akses publik HTTPS (opsional) ----------
+# nginx + root_url Grafana diatur nginx-site.sh: bila panel (/opt/relay-panel) terpasang,
+# https://DOMAIN/ = panel dan Grafana pindah ke /grafana/.
 if [ -n "$PUBLIC_DOMAIN" ]; then
-  echo ">> nginx: https://$PUBLIC_DOMAIN -> Grafana"
-  apt-get install -y nginx
-  cat > /etc/nginx/conf.d/relay-hardening.conf <<'EOF'
-server_tokens off;
-# Batasi percobaan login Grafana per IP (Grafana juga mengunci akun setelah login gagal berulang)
-limit_req_zone $binary_remote_addr zone=grafana_login:10m rate=10r/m;
-limit_req_status 429;
-map $http_upgrade $connection_upgrade { default upgrade; '' close; }
-EOF
-  cat > /etc/nginx/sites-available/relay-grafana.conf <<EOF
-# Dashboard Grafana publik. Hanya Grafana yang diteruskan; Prometheus/mtail/rspamd tetap 127.0.0.1.
-server {
-    listen 80;
-    server_name $PUBLIC_DOMAIN;
-    location /.well-known/acme-challenge/ { root /var/www/html; }
-    location / { return 301 https://$PUBLIC_DOMAIN\$request_uri; }
-}
-
-server {
-    listen 443 ssl http2;
-    server_name $PUBLIC_DOMAIN;
-
-    ssl_certificate     /etc/letsencrypt/live/$PUBLIC_DOMAIN/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/$PUBLIC_DOMAIN/privkey.pem;
-    include /etc/letsencrypt/options-ssl-nginx.conf;
-    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
-
-    add_header Strict-Transport-Security "max-age=31536000" always;
-    add_header X-Content-Type-Options "nosniff" always;
-    add_header Referrer-Policy "same-origin" always;
-
-    client_max_body_size 5m;
-
-    proxy_set_header Host              \$host;
-    proxy_set_header X-Real-IP         \$remote_addr;
-    proxy_set_header X-Forwarded-For   \$proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto \$scheme;
-
-__RSPAMD_LOCATION__
-    location = /login {
-        limit_req zone=grafana_login burst=5 nodelay;
-        proxy_pass http://127.0.0.1:3000;
-    }
-    location /api/live/ {
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade    \$http_upgrade;
-        proxy_set_header Connection \$connection_upgrade;
-        proxy_set_header Host       \$host;
-        proxy_pass http://127.0.0.1:3000;
-    }
-    location / {
-        proxy_pass http://127.0.0.1:3000;
-    }
-}
-EOF
-  ln -sf /etc/nginx/sites-available/relay-grafana.conf /etc/nginx/sites-enabled/relay-grafana.conf
-  rm -f /etc/nginx/sites-enabled/relay-acme.conf   # digantikan blok port 80 di atas
-  NG=/etc/nginx/sites-available/relay-grafana.conf
-  if [ "$RSPAMD_UI_PUBLIC" = "1" ]; then
-    python3 -I - "$NG" <<'PY'
-import sys
-p = sys.argv[1]; s = open(p).read()
-block = '''    # Web UI rspamd (password wajib; password lihat != password admin). Gagal login berulang -> fail2ban.
-    location = /rspamd { return 301 /rspamd/; }
-    location /rspamd/ {
-        proxy_pass http://127.0.0.1:11334/;
-        proxy_set_header Host            $host;
-        proxy_set_header X-Real-IP       $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        client_max_body_size 20m;
-    }
-'''
-open(p, 'w').write(s.replace('__RSPAMD_LOCATION__\n', block))
-PY
-    # fail2ban: nginx mencatat 403 dari rspamd (password salah) dengan IP asli klien
-    cat > /etc/fail2ban/filter.d/nginx-rspamd-auth.conf <<'EOF'
-[Definition]
-# 403 dari web UI rspamd = password salah / tanpa password
-# (fail2ban membuang bagian tanggal [..] sebelum pencocokan, jadi jangan cocokkan \[...\])
-failregex = ^<HOST> .*"(GET|POST) /rspamd/\S* HTTP/[0-9.]+" 403
-ignoreregex =
-EOF
-    cat > /etc/fail2ban/jail.d/rspamd-ui.conf <<'EOF'
-[rspamd-ui]
-enabled  = true
-port     = 80,443
-filter   = nginx-rspamd-auth
-logpath  = /var/log/nginx/access.log
-maxretry = 10
-findtime = 600
-bantime  = 3600
-action   = route
-EOF
-    systemctl restart fail2ban || true
-  else
-    sed -i '/^__RSPAMD_LOCATION__$/d' "$NG"
-    rm -f /etc/fail2ban/jail.d/rspamd-ui.conf
-  fi
-  nginx -t
-  systemctl reload nginx
-  command -v ufw >/dev/null && ufw allow 443/tcp comment "https grafana dashboard" >/dev/null || true
+  PUBLIC_DOMAIN="$PUBLIC_DOMAIN" RSPAMD_UI_PUBLIC="$RSPAMD_UI_PUBLIC" bash "$HERE/nginx-site.sh"
 fi
 
 # ---------- Verifikasi: semua port monitoring hanya di 127.0.0.1 ----------
@@ -371,7 +273,7 @@ for s in prometheus prometheus-node-exporter mtail grafana-server; do printf "  
 echo
 echo "Buka dashboard:"
 if [ -n "$PUBLIC_DOMAIN" ]; then
-  echo "  https://$PUBLIC_DOMAIN"
+  if [ -d /opt/relay-panel ]; then echo "  https://$PUBLIC_DOMAIN/grafana/  (Panel Relay di https://$PUBLIC_DOMAIN/)"; else echo "  https://$PUBLIC_DOMAIN"; fi
 else
   echo "  ssh -L 3000:127.0.0.1:3000 root@<relay>"
   echo "  http://127.0.0.1:3000"

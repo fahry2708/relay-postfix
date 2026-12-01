@@ -1,0 +1,241 @@
+#!/usr/bin/python3 -I
+"""relay-panel-action: aksi root untuk panel relay (dipanggil lewat sudo oleh user relaypanel).
+
+Hanya perintah di bawah yang diizinkan, semua argumen divalidasi ketat.
+Keluaran selalu JSON: {"ok": bool, "message": str, ...}
+
+  queue  hold|release|delete|retry  QID...      (QID dibaca dari argumen, maks 2000)
+  queue  flush
+  sender add ADDR HOLD|REJECT [alasan...]       (/etc/postfix/sender_hold)
+  sender del ADDR
+  blocklist add DOMAIN...                       (/etc/postfix/recipient_blocklist)
+  blocklist del DOMAIN...
+  f2b status
+  f2b unban JAIL IP
+"""
+import fcntl
+import ipaddress
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+POSTFIX = "/etc/postfix"
+SENDER_MAP = os.path.join(POSTFIX, "sender_hold")
+BLOCK_MAP = os.path.join(POSTFIX, "recipient_blocklist")
+LOCK = "/run/relay-panel-action.lock"
+
+RE_QID = re.compile(r"^([0-9A-F]{6,20}|[0-9B-DF-HJ-NP-TV-Zb-df-hj-np-tv-z]{12,20})\Z")
+RE_DOMAIN = re.compile(r"^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
+RE_LOCAL = re.compile(r"^[a-z0-9._%+=-]{1,64}\Z")
+RE_REASON = re.compile(r"[^A-Za-z0-9 .,:()/_-]")
+RE_JAIL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}\Z")
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
+
+
+def out(ok, message, **kw):
+    kw.update(ok=ok, message=message)
+    print(json.dumps(kw))
+    sys.exit(0 if ok else 1)
+
+
+def run(cmd, input_text=None, timeout=120):
+    r = subprocess.run(cmd, input=input_text, capture_output=True, text=True, timeout=timeout, env=ENV)
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def valid_domain(d):
+    d = d.strip().lower().rstrip(".")
+    return d if RE_DOMAIN.match(d) else None
+
+
+def valid_sender(s):
+    """Alamat lengkap (a@b.tld) atau domain (b.tld) seperti format access(5)."""
+    s = s.strip().lower()
+    if "@" in s:
+        local, _, dom = s.rpartition("@")
+        if RE_LOCAL.match(local) and valid_domain(dom):
+            return local + "@" + valid_domain(dom)
+        return None
+    return valid_domain(s)
+
+
+def rewrite_map(path, transform):
+    """Baca map, ubah lewat transform(lines)->lines, tulis atomik + backup, postmap."""
+    with open(path) as fh:
+        old = fh.read().splitlines()
+    new = transform(list(old))
+    if new == old:
+        return False
+    st = os.stat(path)
+    with open(path + ".bak-panel", "w") as fh:
+        fh.write("\n".join(old) + "\n")
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".panel-")
+    with os.fdopen(fd, "w") as fh:
+        fh.write("\n".join(new) + "\n")
+    os.chmod(tmp, st.st_mode & 0o777)
+    os.chown(tmp, st.st_uid, st.st_gid)
+    os.replace(tmp, path)
+    rc, msg = run(["postmap", "hash:" + path])
+    if rc:
+        os.replace(path + ".bak-panel", path)
+        run(["postmap", "hash:" + path])
+        out(False, "postmap gagal, perubahan dibatalkan: " + msg[:300])
+    run(["postfix", "reload"])
+    return True
+
+
+def key_of(line):
+    s = line.strip()
+    if not s or s.startswith("#"):
+        return None
+    return s.split()[0].lower()
+
+
+def drop_empty_panel_headers(ls):
+    """Buang komentar '# via panel - ...' yang tidak lagi diikuti entri."""
+    res = []
+    for i, l in enumerate(ls):
+        if l.startswith("# via panel - "):
+            nxt = next((x for x in ls[i + 1:] if x.strip()), "")
+            if not nxt or nxt.lstrip().startswith("#"):
+                continue
+        res.append(l)
+    return res
+
+
+def cmd_queue(args):
+    if not args:
+        out(False, "aksi antrian kosong")
+    act = args[0]
+    if act == "flush":
+        rc, msg = run(["postqueue", "-f"])
+        out(rc == 0, "antrian di-flush" if rc == 0 else msg[:300])
+    ids = args[1:]
+    if not ids or len(ids) > 2000 or not all(RE_QID.match(i) for i in ids):
+        out(False, "queue ID tidak valid")
+    if act == "retry":
+        bad = []
+        for i in ids:
+            rc, _ = run(["postqueue", "-i", i])
+            if rc:
+                bad.append(i)
+        out(not bad, "%d email dijadwalkan kirim ulang" % (len(ids) - len(bad)), failed=bad)
+    flag = {"hold": "-h", "release": "-H", "delete": "-d"}.get(act)
+    if not flag:
+        out(False, "aksi antrian tidak dikenal")
+    rc, msg = run(["postsuper", flag, "-"], input_text="\n".join(ids) + "\n")
+    out(rc == 0, msg[:500] or "selesai")
+
+
+def cmd_sender(args):
+    if len(args) < 2:
+        out(False, "argumen kurang")
+    act, addr = args[0], valid_sender(args[1])
+    if not addr:
+        out(False, "alamat/domain pengirim tidak valid")
+    if act == "del":
+        changed = rewrite_map(SENDER_MAP, lambda ls: [l for l in ls if key_of(l) != addr])
+        out(True, ("%s dihapus dari sender_hold" if changed else "%s tidak ada di sender_hold") % addr)
+    if act != "add" or len(args) < 3 or args[2] not in ("HOLD", "REJECT"):
+        out(False, "gunakan: sender add ADDR HOLD|REJECT [alasan]")
+    reason = RE_REASON.sub("", " ".join(args[3:]))[:80].strip() or "via panel"
+    stamp = time.strftime("%Y-%m-%d")
+    if args[2] == "HOLD":
+        value = "HOLD %s (%s)" % (reason, stamp)
+    else:
+        value = "REJECT 5.7.1 Sender blocked: %s (%s)" % (reason, stamp)
+    line = "%-30s %s" % (addr, value)
+
+    def tf(ls):
+        ls = [l for l in ls if key_of(l) != addr]
+        ls.append(line)
+        return ls
+    rewrite_map(SENDER_MAP, tf)
+    out(True, "%s -> %s" % (addr, args[2]))
+
+
+def cmd_blocklist(args):
+    if len(args) < 2 or args[0] not in ("add", "del"):
+        out(False, "gunakan: blocklist add|del DOMAIN...")
+    doms, bad = [], []
+    for d in args[1:]:
+        v = valid_domain(d)
+        (doms if v else bad).append(v or d)
+    if bad or not doms or len(doms) > 500:
+        out(False, "domain tidak valid: " + ", ".join(bad[:10]))
+    protected = {"gmail.com", "googlemail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com"}
+    if args[0] == "add" and protected.intersection(doms):
+        out(False, "domain penyedia besar tidak boleh diblokir: " + ", ".join(protected.intersection(doms)))
+    if args[0] == "del":
+        ds = set(doms)
+        changed = rewrite_map(BLOCK_MAP, lambda ls: drop_empty_panel_headers(
+            [l for l in ls if key_of(l) not in ds]))
+        out(True, "%d domain dihapus" % len(doms) if changed else "domain tidak ada di blocklist")
+    added = []
+
+    def tf(ls):
+        have = {key_of(l) for l in ls}
+        new = [d for d in doms if d not in have]
+        if new:
+            ls.append("# via panel - %s" % time.strftime("%Y-%m-%d %H:%M"))
+            for d in new:
+                ls.append("%-24s REJECT 5.1.2 Recipient domain blocked (dead/bot domain)" % d)
+                added.append(d)
+        return ls
+    rewrite_map(BLOCK_MAP, tf)
+    out(True, "%d domain ditambahkan" % len(added), added=added)
+
+
+def cmd_f2b(args):
+    if args == ["status"]:
+        rc, msg = run(["fail2ban-client", "status"])
+        if rc:
+            out(False, msg[:300])
+        m = re.search(r"Jail list:\s*(.*)", msg)
+        jails = [j.strip() for j in (m.group(1) if m else "").split(",") if j.strip()]
+        res = {}
+        for j in jails:
+            if not RE_JAIL.match(j):
+                continue
+            rc, s = run(["fail2ban-client", "status", j])
+            ips = re.search(r"Banned IP list:\s*(.*)", s)
+            tot = re.search(r"Total banned:\s*(\d+)", s)
+            res[j] = {"banned": (ips.group(1).split() if ips else []),
+                      "total": int(tot.group(1)) if tot else 0}
+        out(True, "ok", jails=res)
+    if len(args) == 3 and args[0] == "unban" and RE_JAIL.match(args[1]):
+        try:
+            ip = str(ipaddress.ip_address(args[2]))
+        except ValueError:
+            out(False, "IP tidak valid")
+        rc, msg = run(["fail2ban-client", "set", args[1], "unbanip", ip])
+        out(rc == 0, ("%s dibuka dari jail %s" % (ip, args[1])) if rc == 0 else msg[:300])
+    out(False, "gunakan: f2b status | f2b unban JAIL IP")
+
+
+def main():
+    if os.geteuid() != 0:
+        out(False, "harus dijalankan sebagai root")
+    if len(sys.argv) < 2:
+        out(False, __doc__.strip().splitlines()[0])
+    with open(LOCK, "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        cmd, args = sys.argv[1], sys.argv[2:]
+        handler = {"queue": cmd_queue, "sender": cmd_sender, "blocklist": cmd_blocklist,
+                   "f2b": cmd_f2b}.get(cmd)
+        if not handler:
+            out(False, "perintah tidak dikenal")
+        try:
+            handler(args)
+        except subprocess.TimeoutExpired:
+            out(False, "waktu habis")
+        except OSError as e:
+            out(False, "error: %s" % e)
+
+
+if __name__ == "__main__":
+    main()

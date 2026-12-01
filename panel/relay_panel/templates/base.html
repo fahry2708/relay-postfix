@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{% block title %}Panel Relay{% endblock %} · Panel Relay</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+{% include "_icons.html" %}
+{% from "_macros.html" import icon %}
+<div class="shell">
+  <aside class="sidebar" id="sidebar">
+    <a class="brand" href="/">
+      <span class="logo">{{ icon('send') }}</span>
+      <span><b>Panel Relay</b><small>{{ request.url.hostname }}</small></span>
+    </a>
+    {% set groups = [
+      ("Monitoring", [("/", "Ringkasan", "grid"), ("/gagal", "Tidak Terkirim", "mail-x"),
+                      ("/antrian", "Antrian", "layers"), ("/log", "Log Email", "search")]),
+      ("Kontrol", [("/pengirim", "Pengirim & Blokir", "user-shield"), ("/blocklist", "Blocklist Domain", "ban"),
+                   ("/rspamd", "Rspamd", "shield")]),
+      ("Sistem", [("/riwayat", "Riwayat Aksi", "history"), ("/pengguna", "Pengguna", "users")]),
+    ] %}
+    <nav>
+      {% for gname, items in groups %}
+        <div class="nav-group">{{ gname }}</div>
+        {% for href, label, ic in items %}
+          <a href="{{ href }}" class="{{ 'active' if (path == href or (href != '/' and path.startswith(href))) }}">{{ icon(ic) }}<span>{{ label }}</span></a>
+        {% endfor %}
+      {% endfor %}
+      <div class="nav-group">Tautan</div>
+      <a href="/grafana/" target="_blank" rel="noopener">{{ icon('chart') }}<span>Grafana</span>{{ icon('external', 'ext') }}</a>
+      <a href="/rspamd/" target="_blank" rel="noopener">{{ icon('shield') }}<span>Rspamd UI</span>{{ icon('external', 'ext') }}</a>
+    </nav>
+    <div class="usercard">
+      <span class="avatar">{{ s.username[:1] | upper }}</span>
+      <span class="who"><b>{{ s.username }}</b><small>{{ 'Administrator' if s.role == 'admin' else 'Viewer (lihat saja)' }}</small></span>
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf" value="{{ s.csrf }}">
+        <button class="icon-btn" title="Keluar" aria-label="Keluar">{{ icon('logout') }}</button>
+      </form>
+    </div>
+  </aside>
+  <div class="scrim" data-close-sidebar></div>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" data-toggle-sidebar aria-label="Menu">{{ icon('menu') }}</button>
+      <div class="titles">
+        <h1>{% block heading %}{{ self.title() }}{% endblock %}</h1>
+        <p class="subtitle">{% block subtitle %}{% endblock %}</p>
+      </div>
+      <div class="top-actions">{% block actions %}{% endblock %}</div>
+      <form class="quicksearch" method="get" action="/log" role="search">
+        {{ icon('search') }}<input name="q" placeholder="Cari email, queue ID, IP…" aria-label="Cari email">
+      </form>
+    </header>
+    <main class="content">
+      {% if flash %}<div class="toast ok" role="status">{{ icon('check') }}<span>{{ flash }}</span><button class="icon-btn" data-dismiss aria-label="Tutup">{{ icon('x') }}</button></div>{% endif %}
+      {% if err %}<div class="toast bad" role="alert">{{ icon('alert') }}<span>{{ err }}</span><button class="icon-btn" data-dismiss aria-label="Tutup">{{ icon('x') }}</button></div>{% endif %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+</body>
+</html>

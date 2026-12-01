@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, kpi, empty %}
+{% block title %}Ringkasan{% endblock %}
+{% block subtitle %}Hari ini · data log terakhir {{ last_ingest | ts }} · diperbarui otomatis tiap menit{% endblock %}
+{% block actions %}<span data-refresh="60"></span><a class="btn" href="/">{{ icon('refresh') }}Muat ulang</a>{% endblock %}
+{% block content %}
+{% set fails = counts.get('bounced', 0) + counts.get('expired', 0) %}
+<section class="kpis">
+  {{ kpi('/log?status=sent', 'check-circle', 'good', '{:,}'.format(counts.get('sent', 0)).replace(',', '.'), 'Terkirim') }}
+  {{ kpi('/gagal', 'bounce', 'bad' if bounce_pct >= 3 else 'warn' if fails else 'good', fails, 'Bounce / kedaluwarsa', '%.1f%% dari email selesai' % bounce_pct) }}
+  {{ kpi('/antrian?queue=deferred', 'clock', 'warn' if counts.get('deferred', 0) else 'good', counts.get('deferred', 0), 'Percobaan ditunda', 'dicoba ulang otomatis') }}
+  {{ kpi('/pengirim', 'ban', 'violet', rejects.values() | sum, 'Ditolak di relay', 'blocklist, spam, ratelimit') }}
+  {{ kpi('/antrian', 'layers', 'warn' if qtotal > 50 else 'info', qtotal, 'Antrian sekarang', ('tertua ' ~ (oldest | age)) if oldest else 'kosong') }}
+  {{ kpi('/antrian?queue=hold', 'pause', 'bad' if qcount.get('hold') else 'accent', qcount.get('hold', 0), 'Ditahan (hold)', 'menunggu keputusan admin' if qcount.get('hold') else 'tidak ada') }}
+</section>
+
+<div class="grid-main">
+  <section class="card">
+    <div class="card-head"><h2>Lalu lintas 24 jam</h2>
+      <div class="legend"><span><i class="seg-sent"></i>Terkirim</span><span><i class="seg-deferred"></i>Ditunda</span>
+        <span><i class="seg-bounced"></i>Bounce</span><span><i class="seg-rejected"></i>Ditolak</span></div></div>
+    <svg class="chart" viewBox="0 0 770 250" role="img" aria-label="Grafik pengiriman per jam, 24 jam terakhir">
+      <g class="grid">
+        {% for k in range(5) %}{% set y = 220 - k * 50 %}
+          <line x1="40" x2="764" y1="{{ y }}" y2="{{ y }}"/>
+          <text x="32" y="{{ y + 4 }}" text-anchor="end">{{ (peak * k / 4) | round | int }}</text>
+        {% endfor %}
+      </g>
+      {% for b in chart %}
+        <g class="bar"><title>{{ b.tip }}</title>
+          <rect class="hit" x="{{ b.x - 3 }}" y="12" width="28" height="208" rx="4"/>
+          {% for k, y, h in b.segs %}<rect class="seg-{{ k }}" x="{{ b.x }}" y="{{ y }}" width="22" height="{{ h }}" rx="2"/>{% endfor %}
+        </g>
+        {% if loop.index0 % 3 == 0 or loop.last %}<text x="{{ b.x + 11 }}" y="242" text-anchor="middle">{{ b.label }}:00</text>{% endif %}
+      {% endfor %}
+    </svg>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Kesehatan server</h2></div>
+    <div class="svc-list">
+      {% for name, st in services %}<div class="svc"><span class="dot {{ 'good' if st == 'active' else 'bad' }}"></span>{{ name }}<small>{{ 'aktif' if st == 'active' else st }}</small></div>{% endfor %}
+    </div>
+    <h3>Ditolak di relay hari ini</h3>
+    {% if rejects %}<ul class="list">
+      {% for k, n in rejects | dictsort(by='value', reverse=true) %}<li><span>{{ KIND_LABEL.get(k, k) }}</span><b>{{ n }}</b></li>{% endfor %}
+    </ul>{% else %}<p class="muted small">Tidak ada email yang ditolak hari ini.</p>{% endif %}
+  </section>
+</div>
+
+<section class="card flush">
+    <div class="card-head"><h2>IP keluar · 24 jam</h2><span class="hint">% = percobaan ditunda per penyedia · blacklist dicek {{ metrics.dnsbl_ts | ts }}</span></div>
+    <div class="table-wrap"><table class="rows">
+      <thead><tr><th>Transport</th><th>IP</th><th class="num">Terkirim</th><th class="num">Ditunda</th><th class="num">Bounce</th>
+        <th class="num">Gmail</th><th class="num">Yahoo</th><th class="num">Microsoft</th><th>Blacklist</th></tr></thead>
+      <tbody>
+      {% for r in ip_rows %}
+        <tr class="{{ 'is-current' if r.current }}">
+          <td><a class="cell-main" href="/log?ip={{ r.transport }}">{{ r.transport }}</a>{% if r.current %} <span class="pill accent">aktif</span>{% endif %}</td>
+          <td class="mono">{{ r.ip }}</td>
+          <td class="num">{{ r.sent }}</td><td class="num">{{ r.deferred }}</td><td class="num">{{ r.bounced }}</td>
+          {% for p in ['gmail', 'yahoo', 'microsoft'] %}{% set pct, tot = r.prov[p] %}
+            <td class="num {{ 't-bad' if pct is not none and pct >= 20 else ('t-warn' if pct is not none and pct >= 5) }}" title="{{ tot }} percobaan">{{ ('%.0f%%' % pct) if pct is not none else '–' }}</td>
+          {% endfor %}
+          <td>{% if r.listed %}<span class="pill bad">{{ r.listed | join(', ') }}</span>{% elif r.ip %}<span class="pill good">bersih</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+
+<div class="grid2">
+    <section class="card">
+      <div class="card-head"><h2>Pengirim teraktif · 1 jam</h2><a class="hint" href="/pengirim">Semua &rarr;</a></div>
+      {% for r in top %}{% set lim = None if r.sender in rl.exempt else rl.overrides.get(r.sender, rl.limit) %}
+        {% set pct = (100.0 * r.n / lim) if lim else 0 %}
+        <div class="sender-row"><a href="/log?pengirim={{ r.sender | urlencode }}">{{ r.sender }}</a></div>
+        <div class="meter-row">
+          <div class="bar-track"><div class="bar-fill {{ 'bad' if pct >= 100 else ('warn' if pct >= 80) }} w{{ ((pct if pct < 100 else 100) / 5) | round | int * 5 }}"></div></div>
+          <span class="small num">{{ r.n }}{{ ' / ' ~ lim if lim else ' · bebas' }}</span>
+        </div>
+      {% else %}{{ empty('Belum ada email dalam 1 jam terakhir.') }}{% endfor %}
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Alert terakhir</h2></div>
+      {% if alerts %}<ul class="list small">{% for a in alerts %}<li>{{ a }}</li>{% endfor %}</ul>
+      {% else %}{{ empty('Tidak ada alert lokal. Alert dikirim ke Telegram.', 'check-circle') }}{% endif %}
+    </section>
+</div>
+{% endblock %}

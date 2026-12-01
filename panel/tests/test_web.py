@@ -1,0 +1,171 @@
+"""Uji web: login, CSRF, peran viewer/admin, semua halaman tampil. Aksi root diganti skrip palsu."""
+import json
+import os
+import re
+import sys
+import tempfile
+
+TMP = tempfile.mkdtemp()
+FAKE = os.path.join(TMP, "fake-action")
+with open(FAKE, "w") as fh:
+    fh.write("#!/bin/sh\necho \"$@\" >> %s/calls\n"
+             "printf '{\"ok\": true, \"message\": \"palsu %%s\", \"jails\": {}}\\n' \"$1\"\n" % TMP)
+os.chmod(FAKE, 0o755)
+os.environ.update(RELAY_PANEL_DB=os.path.join(TMP, "t.db"), RELAY_PANEL_ACTION_CMD=FAKE,
+                  RELAY_PANEL_SECURE_COOKIE="0", RELAY_PANEL_MAIL_LOG=os.path.join(TMP, "mail.log"),
+                  RELAY_PANEL_POSTFIX_DIR=TMP, RELAY_PANEL_PASSWORD="rahasia-panjang-1")
+open(os.path.join(TMP, "recipient_blocklist"), "w").write("# grup\nmati.tld REJECT 5.1.2 x\n")
+open(os.path.join(TMP, "sender_hold"), "w").write("bobol@x.com HOLD akun dibobol\n")
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from fastapi.testclient import TestClient  # noqa: E402
+
+from relay_panel import cli, ingest, db, web  # noqa: E402
+from relay_panel import config  # noqa: E402
+
+# config dibaca saat import; set ulang bila modul sudah diimpor tes lain lebih dulu.
+config.DB_PATH = os.environ["RELAY_PANEL_DB"]
+config.ACTION_CMD = [FAKE]
+config.SECURE_COOKIE = False
+config.MAIL_LOG = os.environ["RELAY_PANEL_MAIL_LOG"]
+config.POSTFIX_DIR = TMP
+
+PAGES = ["/", "/gagal", "/antrian", "/log", "/pengirim", "/blocklist", "/rspamd", "/riwayat", "/pengguna",
+         "/gagal?status=semua&kategori=akun_tidak_ada&pengirim=depa&q=gmail&page=2",
+         "/log?q=gmail&status=sent&ip=out3", "/log?q=9B3D440723", "/rspamd?periode=7", "/blocklist?cekdns=0&q=mati"]
+
+
+def setup_module():
+    cli.main(["add", "admin1", "admin"])
+    cli.main(["add", "lihat1", "viewer"])
+    # isi data dari baris log contoh
+    c = db.connect()
+    st = ingest.Store(c)
+    from relay_panel import parser
+    lines = open(os.path.join(os.path.dirname(__file__), "sample_mail.log")).read().splitlines()
+    for l in lines:
+        ev = parser.parse_mail_line(l)
+        if ev:
+            st.apply(ev)
+    c.commit()
+
+
+def login(client, user):
+    r = client.post("/login", data={"username": user, "password": "rahasia-panjang-1"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    page = client.get("/pengguna").text
+    return re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+
+
+def test_requires_login():
+    c = TestClient(web.app)
+    r = c.get("/", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    assert c.get("/gagal.csv", follow_redirects=False).status_code == 303
+
+
+def test_bad_password_and_lockout_counter():
+    c = TestClient(web.app)
+    r = c.post("/login", data={"username": "admin1", "password": "salah"}, follow_redirects=False)
+    assert r.headers["location"] == "/login?err=gagal"
+
+
+def test_all_pages_admin():
+    c = TestClient(web.app)
+    login(c, "admin1")
+    for p in PAGES:
+        r = c.get(p)
+        assert r.status_code == 200, (p, r.text[:500])
+        assert "Content-Security-Policy" in r.headers
+    mid = db.connect().execute("SELECT id FROM messages LIMIT 1").fetchone()[0]
+    r = c.get("/log/%d" % mid)
+    assert r.status_code == 200
+    r = c.get("/gagal.csv?dari=2026-11-01&sampai=2026-12-31")
+    assert r.status_code == 200 and r.text.startswith("waktu,pengirim")
+
+
+def test_csrf_required():
+    c = TestClient(web.app)
+    login(c, "admin1")
+    r = c.post("/blocklist/aksi", data={"aksi": "add", "domain": "a.tld", "csrf": "salah"}, follow_redirects=False)
+    assert r.status_code == 303 and "err=csrf" in r.headers["location"]
+
+
+def test_viewer_cannot_act():
+    c = TestClient(web.app)
+    tok = login(c, "lihat1")
+    r = c.post("/antrian/aksi", data={"aksi": "delete", "qid": "9B3D440723", "csrf": tok}, follow_redirects=False)
+    assert "err=role" in r.headers["location"]
+    r = c.post("/pengguna/aksi", data={"aksi": "tambah", "username": "baru1", "password": "x" * 12,
+                                       "csrf": tok}, follow_redirects=False)
+    assert "err=role" in r.headers["location"]
+    assert "Hapus dari blocklist" not in c.get("/blocklist").text
+
+
+def test_admin_actions_call_wrapper():
+    c = TestClient(web.app)
+    tok = login(c, "admin1")
+    r = c.post("/antrian/aksi", data={"aksi": "delete", "qid": ["9B3D440723", "EB8D5426A6"], "csrf": tok},
+               follow_redirects=False)
+    assert "msg=" in r.headers["location"]
+    r = c.post("/blocklist/aksi", data={"aksi": "add", "domain": "mati1.tld mati2.tld", "csrf": tok},
+               follow_redirects=False)
+    r = c.post("/pengirim/aksi", data={"aksi": "HOLD", "alamat": "x@y.com", "alasan": "akun dibobol",
+                                       "csrf": tok}, follow_redirects=False)
+    calls = open(os.path.join(TMP, "calls")).read()
+    assert "queue delete 9B3D440723 EB8D5426A6" in calls
+    assert "blocklist add mati1.tld mati2.tld" in calls
+    assert "sender add x@y.com HOLD akun dibobol" in calls
+    audit = db.connect().execute("SELECT action FROM audit").fetchall()
+    assert {"antrian_delete", "blocklist_add", "pengirim_hold"} <= {a[0] for a in audit}
+
+
+def test_user_management_and_logout():
+    c = TestClient(web.app)
+    tok = login(c, "admin1")
+    r = c.post("/pengguna/aksi", data={"aksi": "tambah", "username": "tim.depa", "password": "pw-panjang-123",
+                                       "role": "viewer", "csrf": tok}, follow_redirects=False)
+    assert "msg=" in r.headers["location"]
+    c2 = TestClient(web.app)
+    r = c2.post("/login", data={"username": "tim.depa", "password": "pw-panjang-123"}, follow_redirects=False)
+    assert r.headers["location"] == "/"
+    r = c.post("/logout", data={"csrf": tok}, follow_redirects=False)
+    assert r.headers["location"] == "/login"
+    assert c.get("/", follow_redirects=False).status_code == 303
+
+
+def test_csv_formula_injection_escaped():
+    assert web.csv_safe("=HYPERLINK(\"x\")") == "'=HYPERLINK(\"x\")"
+    assert web.csv_safe("@SUM(1)") == "'@SUM(1)" and web.csv_safe("-1+1") == "'-1+1"
+    assert web.csv_safe("biasa@gmail.com") == "biasa@gmail.com" and web.csv_safe(None) == ""
+
+
+def test_forged_flash_not_shown():
+    c = TestClient(web.app)
+    login(c, "admin1")
+    assert "teks-palsu-xyz" not in c.get("/?msg=teks-palsu-xyz&sig=000").text
+    assert "teks-palsu-xyz" not in c.get("/?err=teks-palsu-xyz").text
+    assert "Aksi ini hanya untuk admin" in c.get("/?err=role").text
+    assert "palsu-login" not in c.get("/login?err=palsu-login").text
+
+
+def test_signed_flash_shown_after_action():
+    c = TestClient(web.app)
+    tok = login(c, "admin1")
+    r = c.post("/blocklist/aksi", data={"aksi": "add", "domain": "mati3.tld", "csrf": tok})
+    assert "palsu blocklist" in r.text
+
+
+def test_per_username_lockout_across_ips():
+    from relay_panel import auth
+    c = db.connect()
+    for i in range(10):
+        auth.record_fail(c, "10.0.0.%d" % i, "korban")
+    assert auth.too_many_fails(c, "10.9.9.9", "korban")
+    assert not auth.too_many_fails(c, "10.9.9.9", "lainnya")
+
+
+def test_dns_name_validation():
+    from relay_panel import sysinfo
+    for bad in ["-f/var/log/auth.log", "+short", "a b.com", "x", "../x.com"]:
+        assert sysinfo.dns_status(bad) == "INVALID"

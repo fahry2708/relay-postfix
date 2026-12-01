@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, csrf, empty %}
+{% block title %}Pengirim & Blokir{% endblock %}
+{% block subtitle %}Batas kirim {{ rl.limit }}/jam per pengirim ({{ 'enforce' if rl.enforce else 'observe' }}) · rspamd menolak skor ≥ {{ rl.reject }}{% endblock %}
+{% block content %}
+<div class="grid2">
+  <section class="card">
+    <div class="card-head"><h2>Akun ditahan / diblokir</h2><span class="pill plain">{{ hold_map | length }} akun</span></div>
+    <div class="callout"><b>HOLD</b>: email diterima tapi ditahan di antrian (bisa dilepas dari menu Antrian).
+      <b>REJECT</b>: email langsung ditolak. Berlaku untuk email dari Zimbra dan aplikasi.</div>
+    {% if hold_map %}
+    <table class="rows">
+      <thead><tr><th>Alamat / domain</th><th>Aturan</th><th class="num">Tertahan</th>{% if s.role == 'admin' %}<th></th>{% endif %}</tr></thead>
+      <tbody>
+      {% for e in hold_map %}{% set act = e.value.split()[0] if e.value else '' %}
+        <tr><td class="mono cell-main">{{ e.key }}</td>
+          <td><span class="pill {{ 'bad' if act == 'REJECT' else 'warn' }}">{{ act }}</span> <span class="small muted">{{ e.value.split(' ', 1)[1] if ' ' in e.value else '' }}</span></td>
+          <td class="num">{{ held.get(e.key, 0) }}</td>
+          {% if s.role == 'admin' %}<td class="num"><form method="post" action="/pengirim/aksi" class="inline">{{ csrf(s) }}
+            <input type="hidden" name="alamat" value="{{ e.key }}">
+            <button name="aksi" value="hapus" class="sm" data-confirm="Hapus {{ e.key }} dari daftar? Email yang sudah tertahan tetap di antrian (lepas dari menu Antrian).">Cabut</button></form></td>{% endif %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}{{ empty('Tidak ada akun yang ditahan atau diblokir.', 'check-circle') }}{% endif %}
+    {% if s.role == 'admin' %}
+    <form method="post" action="/pengirim/aksi" class="toolbar mt-lg">{{ csrf(s) }}
+      <label class="grow">Alamat / domain<input name="alamat" required placeholder="user@domain.tld"></label>
+      <label class="grow">Alasan<input name="alasan" placeholder="mis. akun dibobol"></label>
+      <button name="aksi" value="HOLD">{{ icon('pause') }}Tahan</button>
+      <button name="aksi" value="REJECT" class="danger" data-confirm="Blokir pengirim ini? Semua emailnya akan ditolak relay.">{{ icon('ban') }}Blokir</button>
+    </form>
+    {% endif %}
+    {% if access_map %}
+      <h3>sender_access (lama)</h3>
+      <p class="small muted">Dicek setelah permit_mynetworks, jadi tidak berlaku untuk email dari server upstream. Gunakan daftar di atas.</p>
+      <ul class="list small mono">{% for e in access_map %}<li><span>{{ e.key }}</span><span class="muted">{{ e.value }}</span></li>{% endfor %}</ul>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Volume per pengirim</h2><span class="hint">1 jam terakhir vs batas</span></div>
+    {% if vol_rows %}
+    <table class="rows">
+      <thead><tr><th>Pengirim</th><th class="num">1 jam</th><th class="num">24 jam</th><th>Pemakaian batas</th></tr></thead>
+      <tbody>
+      {% for v in vol_rows %}
+        <tr><td><a href="/log?pengirim={{ v.sender | urlencode }}">{{ v.sender }}</a></td><td class="num">{{ v.h1 }}</td><td class="num">{{ v.h24 }}</td>
+          <td>{% if v.limit %}<div class="meter-row"><div class="bar-track"><div class="bar-fill {{ 'bad' if v.pct >= 100 else ('warn' if v.pct >= 80) }} w{{ ((v.pct if v.pct < 100 else 100) / 5) | round | int * 5 }}"></div></div>
+            <span class="small num {{ 't-bad' if v.pct >= 100 else ('t-warn' if v.pct >= 80) }}">{{ '%.0f' % v.pct }}%</span></div>
+            {% else %}<span class="pill accent plain">tanpa batas</span>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}{{ empty('Belum ada data.') }}{% endif %}
+  </section>
+</div>
+
+<div class="grid2">
+  <section class="card">
+    <div class="card-head"><h2>Login dari banyak IP</h2><span class="hint">24 jam · lebih dari 3 IP = curigai password bocor</span></div>
+    {% if multi %}
+    <table class="rows">
+      <thead><tr><th>Akun</th><th class="num">IP</th><th class="num">Email</th><th>Daftar IP</th></tr></thead>
+      <tbody>
+      {% for r in multi %}
+        <tr class="{{ 'row-bad' if r.n > 3 }}"><td><a href="/log?pengirim={{ r.sender | urlencode }}">{{ r.sender }}</a></td>
+          <td class="num"><b class="{{ 't-bad' if r.n > 3 }}">{{ r.n }}</b></td><td class="num">{{ r.msgs }}</td>
+          <td class="mono small">{% for ip in (r.ips or '').split(',')[:6] %}<a href="/log?q={{ ip }}">{{ ip }}</a>{{ ', ' if not loop.last }}{% endfor %}{% if r.n > 6 %} …{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}{{ empty('Belum ada data login.') }}{% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Kena ratelimit</h2><span class="hint">7 hari</span></div>
+    {% if rl_hits or rl_marks %}
+    <ul class="list">
+      {% for r in rl_hits %}<li><span>{{ r.sender }} <span class="pill warn">ditahan 4xx</span></span><span><b>{{ r.n }}</b> <span class="muted small">· {{ r.last | ts }}</span></span></li>{% endfor %}
+      {% for r in rl_marks %}<li><span>{{ r.sender }} <span class="pill plain">ditandai rspamd</span></span><span><b>{{ r.n }}</b> <span class="muted small">· {{ r.last | ts }}</span></span></li>{% endfor %}
+    </ul>
+    {% else %}{{ empty('Tidak ada pengirim yang melewati batas.', 'check-circle') }}{% endif %}
+  </section>
+</div>
+
+<div class="grid2">
+  <section class="card flush">
+    <div class="card-head"><h2>Ditolak / ditahan per pengirim</h2><span class="hint">7 hari</span></div>
+    {% if blocked %}
+    <div class="table-wrap"><table class="rows">
+      <thead><tr><th>Jenis</th><th>Pengirim</th><th class="num">Jumlah</th><th>Terakhir</th></tr></thead>
+      <tbody>
+      {% for r in blocked %}<tr><td><span class="pill {{ 'bad' if r.kind in ('rspamd', 'pengirim_diblokir', 'header_check') else 'warn' }}">{{ KIND_LABEL.get(r.kind, r.kind) }}</span></td>
+        <td><span class="cell-main">{{ r.sender or '–' }}</span><span class="cell-sub">{{ r.reason | truncate(90) }}</span></td>
+        <td class="num">{{ r.n }}</td><td class="nowrap small">{{ r.last | ts }}</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}{{ empty('Tidak ada.', 'check-circle') }}{% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>IP diblokir fail2ban</h2></div>
+    {% if not f2b.ok %}<p class="muted">Tidak bisa membaca fail2ban: {{ f2b.message }}</p>{% endif %}
+    {% for jail, info in (f2b.jails or {}).items() %}
+      <h3>{{ jail }} <span class="muted small">· total pernah diblokir {{ info.total }}</span></h3>
+      {% for ip in info.banned %}
+        <div class="ipban"><span class="mono">{{ ip }}</span>
+          {% if s.role == 'admin' %}<form method="post" action="/pengirim/aksi" class="inline">{{ csrf(s) }}
+            <input type="hidden" name="jail" value="{{ jail }}"><input type="hidden" name="ip" value="{{ ip }}">
+            <button name="aksi" value="unban" class="sm" data-confirm="Buka blokir {{ ip }} di jail {{ jail }}?">Buka blokir</button></form>{% endif %}</div>
+      {% else %}<p class="small muted">Tidak ada IP yang sedang diblokir.</p>{% endfor %}
+    {% endfor %}
+  </section>
+</div>
+{% endblock %}

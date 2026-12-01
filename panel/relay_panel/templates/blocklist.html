@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, csrf, empty %}
+{% block title %}Blocklist Domain{% endblock %}
+{% block subtitle %}{{ total }} domain · email ke domain ini langsung ditolak relay (554 5.1.2) tanpa masuk antrian{% endblock %}
+{% block content %}
+<div class="grid-main">
+  <section class="card flush">
+    <div class="card-head"><h2>Kandidat dari bounce 7 hari</h2>
+      {% if s.role == 'admin' %}<a class="btn sm" href="?cekdns=1">{{ icon('globe') }}Cek DNS</a>{% endif %}</div>
+    <p class="small muted pad">Domain yang bounce karena tidak ada atau tidak menerima email, dan belum diblokir. NXDOMAIN = domain benar-benar tidak terdaftar.</p>
+    <form method="post" action="/blocklist/aksi">{{ csrf(s) }}
+      {% if cand %}
+      <div class="table-wrap"><table class="rows">
+        <thead><tr>{% if s.role == 'admin' %}<th><input type="checkbox" data-checkall="pilih" aria-label="pilih semua"></th>{% endif %}<th>Domain</th><th class="num">Bounce</th><th class="num">Alamat</th><th>Terakhir</th><th>DNS</th></tr></thead>
+        <tbody>
+        {% for r in cand %}{% set d = dns.get(r.rdomain) %}
+          <tr>{% if s.role == 'admin' %}<td><input type="checkbox" name="pilih" value="{{ r.rdomain }}" {{ 'checked' if d == 'NXDOMAIN' }}></td>{% endif %}
+            <td><a class="mono cell-main" href="/gagal?q={{ r.rdomain }}&dari={{ ((now - 7*86400) | ts)[:10] }}&status=semua">{{ r.rdomain }}</a></td>
+            <td class="num">{{ r.n }}</td><td class="num">{{ r.u }}</td><td class="nowrap small">{{ r.last | ts }}</td>
+            <td>{% if d %}<span class="pill {{ 'bad' if d == 'NXDOMAIN' else ('good' if d == 'NOERROR' else 'warn') }}">{{ d }}</span>{% else %}<span class="muted">–</span>{% endif %}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      {% if s.role == 'admin' %}<div class="bulkbar bottom"><span class="label" data-selected-count="pilih">Pilih domain</span>
+        <button class="sm primary" name="aksi" value="add" data-confirm="Tambahkan domain terpilih ke blocklist?">{{ icon('ban') }}Blokir terpilih</button>
+        <span class="small muted">Domain NOERROR masih hidup, periksa dulu sebelum diblokir.</span></div>{% endif %}
+      {% else %}{{ empty('Tidak ada kandidat baru. Semua domain mati sudah diblokir.', 'check-circle') }}{% endif %}
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Tambah manual</h2></div>
+    {% if s.role == 'admin' %}
+    <form method="post" action="/blocklist/aksi" class="form-stack">{{ csrf(s) }}
+      <label>Domain (pisahkan dengan spasi atau baris baru)
+        <textarea name="domain" rows="5" placeholder="contoh-mati.tld&#10;bot-domain.xyz"></textarea></label>
+      <button name="aksi" value="add" class="primary">{{ icon('plus') }}Tambahkan</button>
+    </form>
+    {% else %}<p class="muted">Hanya admin yang bisa mengubah blocklist.</p>{% endif %}
+    <div class="callout mt-lg">Daftar bersama untuk relay baru ada di repo (<span class="mono">recipient_blocklist.txt</span>).
+      Perubahan dari panel hanya berlaku di server ini.</div>
+  </section>
+</div>
+
+<form method="post" action="/blocklist/aksi" class="card flush">{{ csrf(s) }}
+  <div class="card-head"><h2>Daftar blokir</h2>
+    <span class="quicksearch inline-search">{{ icon('search') }}<input form="bl-search" name="q" value="{{ filt }}" placeholder="Cari domain"></span></div>
+  {% if entries %}
+  {% if s.role == 'admin' %}<div class="bulkbar"><span class="label" data-selected-count="pilih">Pilih domain</span>
+    <button class="sm danger" name="aksi" value="del" data-confirm="Hapus domain terpilih dari blocklist? Email ke domain itu akan dikirim lagi.">{{ icon('trash') }}Hapus terpilih</button></div>{% endif %}
+  <div class="table-wrap"><table class="rows">
+    <thead><tr>{% if s.role == 'admin' %}<th><input type="checkbox" data-checkall="pilih" aria-label="pilih semua"></th>{% endif %}<th>Domain</th><th class="num">Ditolak 30 hari</th><th>Kelompok</th></tr></thead>
+    <tbody>
+    {% for e in entries %}
+      <tr>{% if s.role == 'admin' %}<td><input type="checkbox" name="pilih" value="{{ e.key }}"></td>{% endif %}
+        <td class="mono cell-main">{{ e.key }}</td><td class="num">{{ hits.get(e.key, 0) }}</td><td class="muted small">{{ e.section }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}{{ empty('Tidak ada domain yang cocok.', 'search') }}{% endif %}
+</form>
+<form id="bl-search" method="get" action="/blocklist"></form>
+{% endblock %}

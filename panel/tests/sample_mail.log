@@ -1,0 +1,15 @@
+Dec  1 08:40:16 relay postfix/smtpd[1683536]: 9B3D440723: client=mail.example.com[192.0.2.25]
+Dec  1 08:40:16 relay postfix/cleanup[1683540]: 9B3D440723: warning: header Received: from [127.0.0.1] (x [198.51.100.23])??by mail.example.com (Postfix) with ESMTPSA id 9F; Wed from mail.example.com[192.0.2.25]; from=<billing@example.com> to=<user1@gmail.com> proto=ESMTP helo=<mail.example.com>: auth-origin 198.51.100.23
+Dec  1 08:40:16 relay postfix/cleanup[1683540]: 9B3D440723: warning: header Subject: =?UTF-8?B?VGFnaWhhbiBEZXNlbWJlcg==?= from mail.example.com[192.0.2.25]; from=<billing@example.com> to=<user1@gmail.com> proto=ESMTP helo=<mail.example.com>
+Dec  1 08:40:16 relay postfix/cleanup[1683540]: 9B3D440723: message-id=<abc123@example.com>
+Dec  1 08:40:16 relay postfix/qmgr[1683500]: 9B3D440723: from=<billing@example.com>, size=10871, nrcpt=2 (queue active)
+Dec  1 08:40:18 relay postfix/out13/smtp[1683541]: 9B3D440723: to=<user1@gmail.com>, relay=gmail-smtp-in.l.google.com[74.125.200.27]:25, delay=2.1, delays=0.26/0/1.1/0.8, dsn=2.0.0, status=sent (250 2.0.0 OK  1796146818 - gsmtp)
+Dec  1 08:40:19 relay postfix/out13/smtp[1683541]: 9B3D440723: to=<user2@gmail.com>, relay=gmail-smtp-in.l.google.com[74.125.200.27]:25, delay=2.1, delays=0.26/0/1.1/0.8, dsn=4.2.2, status=deferred (host gmail-smtp-in.l.google.com[74.125.200.27] said: 452-4.2.2 The recipient's inbox is out of storage space.)
+Dec  1 09:05:19 relay postfix/smtpd[1610040]: EB8D5426A6: client=app.example.com[192.0.2.26]
+Dec  1 09:05:19 relay postfix/qmgr[1610001]: EB8D5426A6: from=<noreply@app.example.com>, size=5000, nrcpt=1 (queue active)
+Dec  1 09:05:20 relay postfix/out4/smtp[1610040]: EB8D5426A6: to=<nobody@gmail.com>, relay=gmail-smtp-in.l.google.com[74.125.200.27]:25, delay=2.7, delays=1.2/0.03/1.3/0.22, dsn=5.1.1, status=bounced (host gmail-smtp-in.l.google.com[74.125.200.27] said: 550-5.1.1 The email account that you tried to reach does not exist.)
+Dec  1 09:05:20 relay postfix/qmgr[1610001]: EB8D5426A6: removed
+Dec  1 09:10:00 relay postfix/smtpd[1592602]: NOQUEUE: reject: RCPT from app.example.com[192.0.2.26]: 554 5.1.2 <u@mati.tld>: Recipient address rejected: Recipient domain blocked (dead/bot domain); from=<noreply@app.example.com> to=<u@mati.tld> proto=ESMTP helo=<app.example.com>
+Dec  1 09:11:00 relay postfix/out2/smtp[1592603]: 5D0E7A1B2C: to=<x@zzz-no-domain.tld>, relay=none, delay=0.1, delays=0/0/0.1/0, dsn=5.4.4, status=bounced (Host or domain name not found. Name service error for name=zzz-no-domain.tld type=A: Host not found)
+Dec  2 08:40:20 relay postfix/qmgr[1683500]: 9B3D440723: from=<billing@example.com>, status=expired, returned to sender
+Dec  2 08:40:20 relay postfix/qmgr[1683500]: 9B3D440723: removed

@@ -1,0 +1,193 @@
+#!/bin/bash
+# nginx-site.sh: konfigurasi nginx HTTPS publik untuk relay (dipanggil install_monitoring.sh dan panel/install_panel.sh).
+#
+#   PUBLIC_DOMAIN=relay.domain.tld [RSPAMD_UI_PUBLIC=1] [PANEL=1|0] bash monitoring/nginx-site.sh
+#
+# PANEL (default: otomatis, 1 bila /opt/relay-panel ada):
+#   1 -> https://DOMAIN/ = Panel Relay (127.0.0.1:8088), Grafana di https://DOMAIN/grafana/
+#   0 -> https://DOMAIN/ = Grafana (layout lama)
+# Grafana root_url/serve_from_sub_path disesuaikan otomatis. Konfigurasi lama di-backup;
+# bila `nginx -t` gagal, konfigurasi lama dikembalikan.
+set -euo pipefail
+[ "$(id -u)" -eq 0 ] || { echo "ERROR: jalankan sebagai root." >&2; exit 1; }
+D=${PUBLIC_DOMAIN:?PUBLIC_DOMAIN wajib diisi}
+RSPAMD_UI_PUBLIC=${RSPAMD_UI_PUBLIC:-0}
+if [ -z "${PANEL:-}" ]; then [ -d /opt/relay-panel ] && PANEL=1 || PANEL=0; fi
+PANEL_PORT=${PANEL_PORT:-8088}
+[ -f "/etc/letsencrypt/live/$D/fullchain.pem" ] || {
+  echo "ERROR: sertifikat untuk $D tidak ada. Buat dulu: certbot certonly --nginx -d $D" >&2; exit 1; }
+
+apt-get install -y nginx >/dev/null
+NG=/etc/nginx/sites-available/relay-grafana.conf
+HARD=/etc/nginx/conf.d/relay-hardening.conf
+TS=$(date +%Y%m%d-%H%M%S)
+[ -f "$NG" ] && cp -a "$NG" "$NG.bak-$TS"
+[ -f "$HARD" ] && cp -a "$HARD" "$HARD.bak-$TS"
+
+cat > "$HARD" <<'EOF'
+server_tokens off;
+# Batasi percobaan login per IP (Grafana juga mengunci akun; panel juga membatasi per IP)
+limit_req_zone $binary_remote_addr zone=grafana_login:10m rate=10r/m;
+limit_req_zone $binary_remote_addr zone=panel_login:10m rate=10r/m;
+limit_req_status 429;
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+EOF
+
+if [ "$RSPAMD_UI_PUBLIC" = "1" ]; then
+  RSPAMD_BLOCK='    # Web UI rspamd (password wajib). Gagal login berulang -> fail2ban jail rspamd-ui.
+    location = /rspamd { return 301 /rspamd/; }
+    location /rspamd/ {
+        proxy_pass http://127.0.0.1:11334/;
+        proxy_set_header Host            $host;
+        proxy_set_header X-Real-IP       $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        client_max_body_size 20m;
+    }'
+else
+  RSPAMD_BLOCK=''
+fi
+
+if [ "$PANEL" = "1" ]; then
+  APP_BLOCK='    # Grafana di /grafana/ (root_url + serve_from_sub_path di grafana.ini)
+    location = /grafana { return 301 /grafana/; }
+    location = /grafana/login {
+        limit_req zone=grafana_login burst=5 nodelay;
+        proxy_pass http://127.0.0.1:3000;
+    }
+    location /grafana/api/live/ {
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade           $http_upgrade;
+        proxy_set_header Connection        $connection_upgrade;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_pass http://127.0.0.1:3000;
+    }
+    location /grafana/ {
+        proxy_pass http://127.0.0.1:3000;
+    }
+    # Panel Relay (halaman utama)
+    location = /login {
+        limit_req zone=panel_login burst=5 nodelay;
+        proxy_pass http://127.0.0.1:'"$PANEL_PORT"';
+    }
+    location / {
+        proxy_pass http://127.0.0.1:'"$PANEL_PORT"';
+    }'
+  TITLE="Panel Relay di /, Grafana di /grafana/"
+else
+  APP_BLOCK='    location = /login {
+        limit_req zone=grafana_login burst=5 nodelay;
+        proxy_pass http://127.0.0.1:3000;
+    }
+    location /api/live/ {
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade    $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host       $host;
+        proxy_pass http://127.0.0.1:3000;
+    }
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+    }'
+  TITLE="Grafana di /"
+fi
+
+cat > "$NG" <<EOF
+# Relay $D: $TITLE. Prometheus/mtail tetap hanya 127.0.0.1.
+# Dibuat oleh monitoring/nginx-site.sh ($TS) - jangan edit manual, jalankan ulang script.
+server {
+    listen 80;
+    server_name $D;
+    location /.well-known/acme-challenge/ { root /var/www/html; }
+    location / { return 301 https://$D\$request_uri; }
+}
+
+server {
+    listen 443 ssl http2;
+    server_name $D;
+
+    ssl_certificate     /etc/letsencrypt/live/$D/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/$D/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "same-origin" always;
+
+    client_max_body_size 5m;
+
+    proxy_set_header Host              \$host;
+    proxy_set_header X-Real-IP         \$remote_addr;
+    proxy_set_header X-Forwarded-For   \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+
+$RSPAMD_BLOCK
+$APP_BLOCK
+}
+EOF
+ln -sf "$NG" /etc/nginx/sites-enabled/relay-grafana.conf
+rm -f /etc/nginx/sites-enabled/relay-acme.conf
+
+if [ "$RSPAMD_UI_PUBLIC" = "1" ]; then
+  cat > /etc/fail2ban/filter.d/nginx-rspamd-auth.conf <<'EOF'
+[Definition]
+# 403 dari web UI rspamd = password salah / tanpa password
+# (fail2ban membuang bagian tanggal [..] sebelum pencocokan, jadi jangan cocokkan \[...\])
+failregex = ^<HOST> .*"(GET|POST) /rspamd/\S* HTTP/[0-9.]+" 403
+ignoreregex =
+EOF
+  cat > /etc/fail2ban/jail.d/rspamd-ui.conf <<'EOF'
+[rspamd-ui]
+enabled  = true
+port     = 80,443
+filter   = nginx-rspamd-auth
+logpath  = /var/log/nginx/access.log
+maxretry = 10
+findtime = 600
+bantime  = 3600
+action   = route
+EOF
+  systemctl restart fail2ban || true
+else
+  rm -f /etc/fail2ban/jail.d/rspamd-ui.conf
+fi
+
+# Grafana: sub-path /grafana/ bila panel aktif, root bila tidak.
+GINI=/etc/grafana/grafana.ini
+if [ -f "$GINI" ]; then
+  if [ "$PANEL" = "1" ]; then WANT="https://$D/grafana/"; SUB=true; else WANT="https://$D/"; SUB=false; fi
+  GBEFORE=$(md5sum < "$GINI")
+  python3 -I - "$GINI" "$WANT" "$SUB" <<'PY'
+import re, sys
+p, url, sub = sys.argv[1:4]
+s = open(p).read()
+m = re.search(r"^\[server\][ \t]*\n(.*?)(?=^\[|\Z)", s, re.S | re.M)
+body = m.group(1) if m else ""
+nb = re.sub(r"^(root_url|serve_from_sub_path)\s*=.*(\n|\Z)", "", body, flags=re.M).rstrip("\n")
+nb = (nb + "\n" if nb else "") + "root_url = %s\nserve_from_sub_path = %s\n\n" % (url, sub)
+s = s[:m.start(1)] + nb + s[m.end(1):] if m else s.rstrip("\n") + "\n\n[server]\n" + nb
+# Basic auth di /api/* melewati limit_req halaman login -> matikan (login lewat form saja).
+if not re.search(r"^\[auth\.basic\]", s, re.M):
+    s = s.rstrip("\n") + "\n\n[auth.basic]\nenabled = false\n"
+open(p, "w").write(s)
+PY
+  if [ "$(md5sum < "$GINI")" != "$GBEFORE" ]; then
+    systemctl restart grafana-server || true
+  fi
+fi
+
+NGERR=$(mktemp)
+if ! nginx -t 2>"$NGERR"; then
+  cat "$NGERR" >&2; rm -f "$NGERR"
+  echo "ERROR: konfigurasi nginx tidak valid, dikembalikan ke versi sebelumnya." >&2
+  [ -f "$NG.bak-$TS" ] && cp -a "$NG.bak-$TS" "$NG"
+  [ -f "$HARD.bak-$TS" ] && cp -a "$HARD.bak-$TS" "$HARD"
+  exit 1
+fi
+rm -f "$NGERR"
+systemctl reload nginx
+command -v ufw >/dev/null && ufw allow 443/tcp comment "https dashboard" >/dev/null || true
+echo ">> nginx: https://$D ($TITLE)"

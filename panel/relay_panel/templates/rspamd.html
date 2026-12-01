@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, empty %}
+{% block title %}Rspamd{% endblock %}
+{% block subtitle %}Filter spam keluar · email ditolak bila skor ≥ {{ rl.reject }}{% endblock %}
+{% block actions %}<div class="seg"><a href="?periode=1" class="{{ 'on' if days == 1 }}">24 jam</a><a href="?periode=7" class="{{ 'on' if days == 7 }}">7 hari</a></div>{% endblock %}
+{% block content %}
+<section class="kpis compact">
+  <div class="kpi accent"><span class="kpi-ic">{{ icon('shield') }}</span><span class="kpi-body"><span class="kpi-label">Email diperiksa</span><b class="kpi-value">{{ total }}</b></span></div>
+  {% for a in act %}
+    <div class="kpi {{ 'bad' if a.action == 'reject' else ('warn' if a.action != 'no action' else 'good') }}"><span class="kpi-ic">{{ icon('check-circle' if a.action == 'no action' else 'alert') }}</span>
+      <span class="kpi-body"><span class="kpi-label">{{ {'no action': 'Lolos', 'reject': 'Ditolak', 'soft reject': 'Ditunda (soft reject)', 'add header': 'Ditandai'}.get(a.action, a.action) }}</span><b class="kpi-value">{{ a.n }}</b></span></div>
+  {% endfor %}
+</section>
+
+<div class="grid2">
+  <section class="card"><div class="card-head"><h2>Sebaran skor</h2></div>
+    {% set mx = [buckets.values() | max if buckets else 1, 1] | max %}
+    {% for b in ['< 0', '0-3', '3-6', '6-10', '10-15', '>= 15'] %}{% set n = buckets.get(b, 0) %}
+      <div class="meter-row score-row"><span class="mono small">{{ b }}</span>
+        <div class="bar-track"><div class="bar-fill {{ 'bad' if b == '>= 15' else ('warn' if b in ('6-10', '10-15')) }} w{{ ((100.0 * n / mx) / 5) | round | int * 5 }}"></div></div>
+        <span class="num small">{{ n }}</span></div>
+    {% endfor %}
+  </section>
+  <section class="card"><div class="card-head"><h2>Simbol penambah skor terbanyak</h2></div>
+    {% if freq %}<ul class="list">{% for name, n in freq[:12] %}<li><span class="mono small">{{ name }}</span><b>{{ n }}</b></li>{% endfor %}</ul>
+    {% else %}{{ empty('Belum ada data.') }}{% endif %}
+  </section>
+</div>
+
+<section class="card flush"><div class="card-head"><h2>Ditolak rspamd / ratelimit</h2></div>
+  {% if rejected %}
+  <div class="table-wrap"><table class="rows">
+    <thead><tr><th>Waktu</th><th>Jenis</th><th>Pengirim</th><th>Penerima</th><th>Alasan</th></tr></thead>
+    <tbody>{% for r in rejected %}<tr><td class="nowrap">{% if r.msg_id %}<a href="/log/{{ r.msg_id }}">{{ r.ts | ts }}</a>{% else %}{{ r.ts | ts }}{% endif %}</td>
+      <td><span class="pill {{ 'bad' if r.kind == 'rspamd' else 'warn' }}">{{ KIND_LABEL.get(r.kind, r.kind) }}</span></td><td>{{ r.sender }}</td><td class="mono">{{ r.rcpt }}</td><td class="reason">{{ r.reason }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ empty('Tidak ada email yang ditolak rspamd pada periode ini.', 'check-circle') }}{% endif %}
+</section>
+
+<section class="card flush"><div class="card-head"><h2>Skor tertinggi</h2></div>
+  {% if top %}
+  <div class="table-wrap"><table class="rows">
+    <thead><tr><th>Waktu</th><th class="num">Skor</th><th>Pengirim &amp; subject</th><th>Simbol</th></tr></thead>
+    <tbody>{% for r in top %}{% set mm = msgmap.get(r.qid) %}
+      <tr><td class="nowrap">{% if mm %}<a href="/log/{{ mm.id }}">{{ r.ts | ts }}</a>{% else %}{{ r.ts | ts }}{% endif %}</td>
+        <td class="num"><span class="score {{ 'bad' if r.score >= 15 else ('warn' if r.score >= 6) }}">{{ '%.2f' % r.score }}</span></td>
+        <td><span class="cell-main">{{ r.sender }}</span><span class="cell-sub">{{ (mm.subject | subject | truncate(70)) if mm and mm.subject else 'Tanpa subject' }}</span></td>
+        <td class="small mono reason">{{ r.symbols | replace(',', ', ') | truncate(200) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ empty('Belum ada data.') }}{% endif %}
+</section>
+
+<section class="card flush"><div class="card-head"><h2>Email uji (TEST_MAIL_ONLY)</h2><span class="hint">subject/isi hanya "test" · +3.0</span></div>
+  {% if test %}
+  <div class="table-wrap"><table class="rows">
+    <thead><tr><th>Waktu</th><th class="num">Skor</th><th>Pengirim</th><th>IP</th><th>Penerima</th></tr></thead>
+    <tbody>{% for r in test %}{% set mm = msgmap.get(r.qid) %}
+      <tr><td class="nowrap">{% if mm %}<a href="/log/{{ mm.id }}">{{ r.ts | ts }}</a>{% else %}{{ r.ts | ts }}{% endif %}</td><td class="num">{{ '%.2f' % r.score }}</td>
+        <td>{{ r.sender }}</td><td class="mono">{{ r.ip }}</td><td class="mono small">{{ r.rcpts | truncate(80) }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ empty('Tidak ada email uji pada periode ini.', 'check-circle') }}{% endif %}
+</section>
+{% endblock %}

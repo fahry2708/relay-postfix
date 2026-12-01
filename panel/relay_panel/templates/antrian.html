@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, csrf, cat, kpi, empty %}
+{% block title %}Antrian{% endblock %}
+{% block subtitle %}Email yang belum selesai dikirim · data langsung dari Postfix{% endblock %}
+{% block actions %}<a class="btn" href="/antrian?refresh=1{{ '&queue=' ~ f.queue if f.queue }}">{{ icon('refresh') }}Muat ulang</a>{% endblock %}
+{% block content %}
+{% if not q.ok %}<div class="toast bad">{{ icon('alert') }}<span>postqueue gagal: {{ q.error }}</span></div>{% endif %}
+
+<section class="kpis compact">
+  {% for name, label, ic, tone in [('', 'Semua', 'layers', 'accent'), ('active', 'Sedang dikirim', 'send', 'info'),
+                                   ('deferred', 'Ditunda', 'clock', 'warn'), ('hold', 'Ditahan', 'pause', 'bad'),
+                                   ('incoming', 'Masuk', 'inbox', 'info')] %}
+    {% set n = counts.get(name, 0) if name else counts.values() | sum %}
+    <a class="kpi {{ tone }} {{ 'selected' if f.queue == name }}" href="/antrian{{ '?queue=' ~ name if name }}">
+      <span class="kpi-ic">{{ icon(ic) }}</span><span class="kpi-body"><span class="kpi-label">{{ label }}</span><b class="kpi-value">{{ n }}</b></span></a>
+  {% endfor %}
+</section>
+
+<form class="card filters" method="get">
+  <input type="hidden" name="queue" value="{{ f.queue }}">
+  <div class="toolbar">
+    <label class="grow">Pengirim / penerima<input name="q" value="{{ f.q }}" placeholder="alamat atau domain"></label>
+    <label class="grow">Alasan mengandung<input name="alasan" value="{{ f.alasan }}" placeholder="storage, timed out, …"></label>
+    <button class="primary">{{ icon('filter') }}Terapkan</button>
+    {% if f.q or f.alasan %}<a class="btn ghost" href="/antrian{{ '?queue=' ~ f.queue if f.queue }}">Reset</a>{% endif %}
+  </div>
+  {% if reasons %}<p class="small muted" >Alasan ditunda:
+    {% for k, n in reasons.most_common() %}{{ cat(k) }} <b>{{ n }}</b>&nbsp; {% endfor %}</p>{% endif %}
+</form>
+
+<form method="post" action="/antrian/aksi" class="card flush">
+  {{ csrf(s) }}
+  <input type="hidden" name="back" value="{{ request.url.path }}?{{ request.url.query }}">
+  <div class="card-head"><h2>{{ shown }} email</h2>{% if shown > items | length %}<span class="hint">menampilkan {{ items | length }}; persempit dengan filter</span>{% endif %}</div>
+  {% if s.role == 'admin' and items %}
+  <div class="bulkbar">
+    <span class="label" data-selected-count="qid">Pilih email di tabel</span>
+    <button class="sm" name="aksi" value="retry">{{ icon('play') }}Kirim ulang</button>
+    <button class="sm" name="aksi" value="hold">{{ icon('pause') }}Tahan</button>
+    <button class="sm" name="aksi" value="release">{{ icon('check') }}Lepas tahanan</button>
+    <button class="sm danger" name="aksi" value="delete" data-confirm="Hapus email terpilih dari antrian? Tidak bisa dibatalkan dan pengirim tidak menerima pemberitahuan.">{{ icon('trash') }}Hapus</button>
+    <span class="spacer"></span>
+    <button class="sm" name="aksi" value="flush" data-confirm="Coba kirim ulang seluruh antrian sekarang?">{{ icon('refresh') }}Flush semua</button>
+  </div>
+  {% endif %}
+  {% if items %}
+  <div class="table-wrap"><table class="rows">
+    <thead><tr>{% if s.role == 'admin' %}<th><input type="checkbox" data-checkall="qid" aria-label="pilih semua"></th>{% endif %}
+      <th>Queue ID</th><th>Status</th><th>Umur</th><th>Pengirim</th><th>Penerima &amp; alasan</th><th class="num">Ukuran</th></tr></thead>
+    <tbody>
+    {% for i in items %}
+      <tr>
+        {% if s.role == 'admin' %}<td><input type="checkbox" name="qid" value="{{ i.qid }}" aria-label="pilih {{ i.qid }}"></td>{% endif %}
+        <td><a class="mono cell-main" href="/log?q={{ i.qid }}">{{ i.qid }}</a></td>
+        <td><span class="pill q-{{ i.queue }}">{{ {'active': 'dikirim', 'deferred': 'ditunda', 'hold': 'ditahan', 'incoming': 'masuk'}.get(i.queue, i.queue) }}</span></td>
+        <td class="nowrap" title="{{ i.arrival | ts }}">{{ i.age | age }}</td>
+        <td class="small">{{ i.sender or '(notifikasi bounce)' }}</td>
+        <td>{% for r in i.rcpts[:4] %}<div class="{{ 'mt' if not loop.first }}"><span class="mono">{{ r.address }}</span>
+            {% if r.reason %}<div class="reason">{{ cat(r.cat) }} {{ r.reason | truncate(150) }}</div>{% endif %}</div>{% endfor %}
+          {% if i.rcpts | length > 4 %}<span class="muted small">+{{ i.rcpts | length - 4 }} penerima lain</span>{% endif %}</td>
+        <td class="num">{{ i.size | size }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}{{ empty('Antrian kosong. Semua email sudah diproses.', 'check-circle') }}{% endif %}
+</form>
+{% endblock %}

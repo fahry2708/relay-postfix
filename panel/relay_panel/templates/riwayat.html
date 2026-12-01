@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, empty %}
+{% block title %}Riwayat Aksi{% endblock %}
+{% block subtitle %}Siapa melakukan apa di panel · 500 aksi terakhir{% endblock %}
+{% block content %}
+<section class="card flush">
+  <div class="card-head"><h2>Aksi di panel</h2></div>
+  {% if rows %}
+  <div class="table-wrap"><table class="rows">
+    <thead><tr><th>Waktu</th><th>Pengguna</th><th>Aksi</th><th>Target</th><th>Hasil</th></tr></thead>
+    <tbody>{% for r in rows %}{% set ok = r.result and r.result.startswith('OK') %}
+      <tr><td class="nowrap">{{ r.ts | ts }}</td>
+        <td><span class="cell-main">{{ r.username }}</span><span class="cell-sub mono">{{ r.ip }}</span></td>
+        <td><span class="pill plain accent">{{ r.action | replace('_', ' ') }}</span></td>
+        <td class="small reason">{{ r.target | truncate(140) }}</td>
+        <td><span class="pill {{ 'good' if ok else 'bad' }}">{{ 'Berhasil' if ok else 'Gagal' }}</span>
+          <span class="cell-sub">{{ (r.result or '')[4:] if ok else (r.result or '')[7:] }}</span></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ empty('Belum ada aksi.', 'history') }}{% endif %}
+</section>
+<div class="grid2">
+  <section class="card"><div class="card-head"><h2>Hapus otomatis kotak masuk penuh</h2></div>
+    {% if purge %}<pre class="log">{% for l in purge %}{{ l }}
+{% endfor %}</pre>{% else %}{{ empty('Belum ada email yang dihapus otomatis.', 'check-circle') }}{% endif %}</section>
+  <section class="card"><div class="card-head"><h2>Alert lokal</h2></div>
+    {% if alerts %}<pre class="log">{% for l in alerts %}{{ l }}
+{% endfor %}</pre>{% else %}{{ empty('Tidak ada. Alert dikirim ke Telegram.', 'check-circle') }}{% endif %}</section>
+</div>
+{% endblock %}

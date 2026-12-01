@@ -220,6 +220,46 @@ melihat IP upstream. Pertahanannya:
   Lihat [Hapus deferred kotak masuk penuh](#hapus-deferred-kotak-masuk-penuh); yang dihapus ada di
   `/var/log/relay-fullbox-purge.log`.
 
+## Panel Relay (dashboard + aksi)
+
+Aplikasi web di `panel/` (Python FastAPI + SQLite, tanpa Docker). Setelah dipasang,
+`https://<domain>/` = Panel Relay dan Grafana pindah ke `https://<domain>/grafana/`.
+
+```bash
+cd /root/relay-postfix && git pull
+sudo bash panel/install_panel.sh
+# password admin pertama: cat /root/.relay_panel_admin_password
+```
+
+| Menu | Isi |
+|---|---|
+| Ringkasan | Terkirim/ditunda/bounce/ditolak hari ini, grafik 24 jam, antrian, status layanan, per IP keluar (`outN`) + % ditunda ke Gmail/Yahoo/Microsoft + status blacklist, pengirim terbanyak vs batas |
+| Tidak Terkirim | Bounce/kedaluwarsa/dihapus per kategori (akun/domain tidak ada, kotak masuk penuh, ditolak spam, ...), filter tanggal/pengirim/domain, **unduh CSV** |
+| Antrian | Isi `postqueue` + alasan; admin: kirim ulang, tahan, lepas, hapus, flush |
+| Log Email | Cari alamat, queue ID, subject, message-id, IP login; detail per email (riwayat kirim, skor + simbol rspamd, baris `mail.log` asli) |
+| Pengirim & Blokir | Akun di `sender_hold` (HOLD/REJECT, admin bisa tambah/hapus), volume per pengirim vs ratelimit, akun login dari banyak IP, kena ratelimit, IP fail2ban (+ buka blokir) |
+| Blocklist Domain | Isi `recipient_blocklist`, kandidat dari bounce 7 hari + cek DNS, tambah/hapus |
+| Rspamd | Sebaran skor, simbol teratas, email ditolak, skor tertinggi, `TEST_MAIL_ONLY` |
+| Riwayat | Semua aksi di panel (siapa, kapan, hasil), log hapus otomatis, alert lokal |
+| Pengguna | Admin: tambah user `admin`/`viewer`, reset password, nonaktifkan. Semua: ganti password sendiri |
+
+**Peran:** `admin` = semua aksi; `viewer` = hanya melihat dan unduh CSV (cocok untuk tim aplikasi).
+Dari shell: `relay-panel-user add NAMA viewer`, `relay-panel-user passwd NAMA`, `relay-panel-user list`.
+
+**Cara kerja**
+- `relay-panel-ingest` membaca `mail.log` + `rspamd.log` (termasuk file rotasi saat pertama jalan) ke
+  `/var/lib/relay-panel/panel.db`, disimpan `RELAY_PANEL_RETENTION_DAYS` hari (default 30, `/etc/relay-panel/env`).
+- Subject dicatat di `mail.log` lewat `header_checks` (`/^Subject:/ WARN`) supaya bisa dicari.
+- Web berjalan sebagai user `relaypanel` di `127.0.0.1:8088`. Aksi root hanya lewat
+  `/usr/local/sbin/relay-panel-action` (sudoers khusus file itu), dengan validasi queue ID, alamat, dan domain.
+  Perubahan map di-backup ke `<map>.bak-panel`, lalu `postmap` + `postfix reload`.
+- Keamanan: password scrypt, sesi 12 jam (cookie HttpOnly/Secure/SameSite=Strict), token CSRF di semua
+  form, batas 8 login gagal per IP per 15 menit (plus `limit_req` nginx), CSP ketat tanpa skrip eksternal.
+- Blok akun upstream memakai `sender_hold` (dicek **sebelum** `permit_mynetworks`); `sender_access` dicek
+  sesudahnya sehingga tidak berlaku untuk email dari Zimbra/aplikasi di `mynetworks`.
+- Tanpa domain publik: `SKIP_NGINX=1`, buka lewat `ssh -L 8088:127.0.0.1:8088 root@<relay>`.
+- Log layanan: `journalctl -u relay-panel -u relay-panel-ingest`. Uji kode: `python3 -m pytest panel/tests`.
+
 ## Monitoring (Grafana)
 
 ```bash
@@ -232,7 +272,8 @@ Memasang Prometheus, Grafana, mtail, node_exporter, dan unbound. **Semua hanya l
 Buka dashboard:
 
 - **Publik lewat domain** (opsional): `sudo PUBLIC_DOMAIN=relay.domain.tld bash monitoring/install_monitoring.sh`
-  lalu buka `https://relay.domain.tld`. Butuh sertifikat Let's Encrypt untuk domain itu.
+  lalu buka `https://relay.domain.tld` (atau `https://relay.domain.tld/grafana/` bila Panel Relay terpasang;
+  konfigurasi nginx dibuat `monitoring/nginx-site.sh`). Butuh sertifikat Let's Encrypt untuk domain itu.
   nginx hanya meneruskan Grafana (HTTPS wajib, HTTP dialihkan), login dibatasi 10/menit per IP,
   cookie hanya HTTPS. Prometheus, mtail, dan rspamd tetap hanya `127.0.0.1`.
 - **Tanpa domain**: lewat SSH tunnel

@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, pager, status, cat, empty %}
+{% block title %}Tidak Terkirim{% endblock %}
+{% block subtitle %}Penerima yang gagal menerima email · {{ f.dari }} s.d. {{ f.sampai }}{% endblock %}
+{% block actions %}<a class="btn primary" href="/gagal.csv?{{ qs }}">{{ icon('download') }}Unduh CSV</a>{% endblock %}
+{% block content %}
+<form class="card filters" method="get">
+  <div class="toolbar">
+    <label>Dari<input type="date" name="dari" value="{{ f.dari }}"></label>
+    <label>Sampai<input type="date" name="sampai" value="{{ f.sampai }}"></label>
+    <label>Status<select name="status">
+      {% for v, l in [('final', 'Bounce + kedaluwarsa'), ('bounced', 'Bounce'), ('expired', 'Kedaluwarsa'),
+                      ('deleted', 'Dihapus dari antrian'), ('deferred', 'Percobaan ditunda'), ('semua', 'Semua gagal')] %}
+        <option value="{{ v }}" {{ 'selected' if f.status == v }}>{{ l }}</option>{% endfor %}</select></label>
+    <label>Kategori<select name="kategori"><option value="">Semua kategori</option>
+      {% for k, l in CATEGORY_LABELS.items() %}<option value="{{ k }}" {{ 'selected' if f.kategori == k }}>{{ l }}</option>{% endfor %}</select></label>
+    <label>Pengirim<input name="pengirim" value="{{ f.pengirim }}" placeholder="admin@depa.id"></label>
+    <label class="grow">Penerima / domain<input name="q" value="{{ f.q }}" placeholder="contoh: gmail.com"></label>
+    <button class="primary">{{ icon('filter') }}Terapkan</button>
+    {% if qs %}<a class="btn ghost" href="/gagal">Reset</a>{% endif %}
+  </div>
+</form>
+
+<div class="grid3">
+  <section class="card"><div class="card-head"><h2>Per kategori</h2></div>
+    {% if by_cat %}<ul class="list">{% for r in by_cat %}<li><a href="{{ query_with(qs, kategori=r.category) }}">{{ cat(r.category) }}</a><b>{{ r.n }}</b></li>{% endfor %}</ul>
+    {% else %}{{ empty('Tidak ada data.', 'check-circle') }}{% endif %}</section>
+  <section class="card"><div class="card-head"><h2>Domain tujuan teratas</h2></div>
+    {% if by_dom %}<ul class="list">{% for r in by_dom %}<li><a href="{{ query_with(qs, q=r.rdomain) }}">{{ r.rdomain }}</a><b>{{ r.n }}</b></li>{% endfor %}</ul>
+    {% else %}{{ empty('Tidak ada data.', 'check-circle') }}{% endif %}</section>
+  <section class="card"><div class="card-head"><h2>Pengirim teratas</h2></div>
+    {% if by_snd %}<ul class="list">{% for r in by_snd %}<li><a href="{{ query_with(qs, pengirim=r.sender) }}">{{ r.sender or '(tanpa pengirim)' }}</a><b>{{ r.n }}</b></li>{% endfor %}</ul>
+    {% else %}{{ empty('Tidak ada data.', 'check-circle') }}{% endif %}</section>
+</div>
+
+<section class="card flush">
+  <div class="card-head"><h2>{{ '{:,}'.format(total).replace(',', '.') }} penerima</h2><span class="hint">Klik waktu untuk melihat detail email</span></div>
+  {% if rows %}
+  <div class="table-wrap"><table class="rows">
+    <thead><tr><th>Waktu</th><th>Penerima</th><th>Pengirim</th><th>Status</th><th>Kategori</th><th>Alasan dari server tujuan</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td class="nowrap"><a href="/log/{{ r.mid }}">{{ r.ts | ts }}</a></td>
+        <td><span class="mono cell-main">{{ r.rcpt }}</span></td>
+        <td class="small">{{ r.sender or '–' }}</td>
+        <td>{{ status(r.status) }}</td>
+        <td>{{ cat(r.category) }}</td>
+        <td class="reason" title="{{ r.reason }}">{% if r.dsn %}<span class="mono muted">{{ r.dsn }}</span> {% endif %}{{ r.reason | truncate(150) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {{ pager(page, pages, qs) }}
+  {% else %}{{ empty('Tidak ada email gagal untuk filter ini.', 'check-circle') }}{% endif %}
+</section>
+{% endblock %}
