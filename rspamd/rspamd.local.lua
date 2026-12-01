@@ -1,6 +1,10 @@
--- TEST_MAIL_ONLY: email uji kosong. Subject persis "test" / "test kirim email"
+-- TEST_MAIL_ONLY: email uji kosong. Subject persis salah satu TEST_SUBJECTS
 -- dan isi kosong atau hanya "test" (tanpa lampiran) -> skor +3.0
-local TEST_SUBJECTS = { ["test"] = true, ["test kirim email"] = true }
+local TEST_SUBJECTS = {
+  ["test"] = true, ["test 123"] = true, ["test email"] = true, ["test kirim"] = true,
+  ["test kirim email"] = true, ["testing email"] = true,
+  ["tes"] = true, ["tes kirim"] = true, ["kirim email"] = true,
+}
 local TEST_BODIES   = { [""] = true, ["test"] = true }
 
 local function norm(s)

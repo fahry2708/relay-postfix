@@ -144,7 +144,7 @@ Dipasang ke `/etc/rspamd/rspamd.local.lua` saat deploy (menimpa file di server; 
 
 | Simbol | Skor | Kena bila |
 |---|---|---|
-| `TEST_MAIL_ONLY` | `+3.0` | Subject persis `test` atau `test kirim email` **dan** isi kosong atau hanya `test`, tanpa lampiran. Huruf besar/kecil dan spasi diabaikan; `test 123` atau isi lain tidak kena. |
+| `TEST_MAIL_ONLY` | `+3.0` | Subject persis salah satu dari `test`, `test 123`, `test email`, `test kirim`, `test kirim email`, `testing email`, `tes`, `tes kirim`, `kirim email` **dan** isi kosong atau hanya `test`, tanpa lampiran. Huruf besar/kecil dan spasi diabaikan; subject atau isi lain tidak kena. |
 
 Ubah daftar subject/isi di `TEST_SUBJECTS` / `TEST_BODIES`, lalu deploy ulang atau salin manual dan
 `rspamadm configtest && systemctl reload rspamd`. Uji:
