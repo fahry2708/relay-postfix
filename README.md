@@ -131,7 +131,7 @@ lewat (`milter_default_action = accept`).
 
 | Variabel        | Default   | Keterangan |
 |-----------------|-----------|------------|
-| `RSPAMD_MODE`   | `observe` | `observe`: skor dan tanda saja, tidak ada yang ditolak. `enforce`: skor ≥ `RSPAMD_REJECT` ditolak. `off`: tanpa rspamd. |
+| `RSPAMD_MODE`   | `enforce` | `enforce`: skor ≥ `RSPAMD_REJECT` ditolak. `observe`: skor dan tanda saja, tidak ada yang ditolak. `off`: tanpa rspamd. |
 | `RL_MODE`       | ikut `RSPAMD_MODE` | `observe`: kelebihan rate hanya ditandai `RATELIMITED`. `enforce`: kelebihan ditahan (4xx, upstream retry). Bisa `enforce` walau skor masih `observe`. |
 | `RL_DEFAULT`    | `100`     | Batas email per jam per pengirim envelope |
 | `RL_OVERRIDES`  | **diisi manual** | Batas khusus, mis. `"cs@domain.tld=300 marketing@domain.tld=250"` |
@@ -150,8 +150,10 @@ Ubah daftar subject/isi di `TEST_SUBJECTS` / `TEST_BODIES`, lalu deploy ulang at
 `rspamadm configtest && systemctl reload rspamd`. Uji:
 `curl -s -H "From: a@b" -H "IP: 10.0.0.5" --data-binary @mail.eml http://127.0.0.1:11333/checkv2 | grep TEST_MAIL_ONLY`.
 
-Alur yang disarankan: jalankan `observe` beberapa hari, lihat skor email asli di web UI,
-lalu deploy ulang dengan `RSPAMD_MODE=enforce`.
+Default `enforce` (reject skor ≥ 15; di produksi skor email asli maksimal sekitar 7). Untuk relay baru
+dengan pola kirim yang belum dikenal, boleh mulai `RSPAMD_MODE=observe` beberapa hari, lihat skor di
+web UI, lalu deploy ulang tanpa variabel itu. Kembali ke observasi tanpa deploy: ubah `reject = 15;`
+menjadi `reject = null;` di `/etc/rspamd/local.d/actions.conf`, lalu `systemctl reload rspamd`.
 
 - Semua port rspamd (11332/11333/11334) hanya di `127.0.0.1`; script berhenti bila tidak.
 - Web UI: `ssh -L 11334:127.0.0.1:11334 root@<relay>` lalu buka `http://127.0.0.1:11334`.

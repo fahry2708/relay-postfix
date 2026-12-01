@@ -70,7 +70,7 @@ ask_manual RELAY_IPS "IP keluar untuk rotasi (pisah spasi, urutan = out1, out2, 
 ask MYNETWORKS  "mynetworks (host yang boleh relay)" "$DEF_MYNETWORKS"
 ask RATE_DELAY  "default_destination_rate_delay"     "$DEF_RATE_DELAY"
 ask ROTATE_CRON "Jadwal cron rotasi IP"              "$DEF_ROTATE_CRON"
-ask RSPAMD_MODE "Mode rspamd (observe/enforce/off)" "observe"
+ask RSPAMD_MODE "Mode rspamd (observe/enforce/off)" "enforce"
 case "$RSPAMD_MODE" in observe|enforce|off) ;; *) echo "ERROR: RSPAMD_MODE harus observe, enforce, atau off." >&2; exit 1;; esac
 if [ "$RSPAMD_MODE" != "off" ]; then
   ask RL_MODE       "Mode rate limit (observe/enforce)" "$([ "$RSPAMD_MODE" = enforce ] && echo enforce || echo observe)"
@@ -235,8 +235,8 @@ ODK
 fi
 
 # ---------- Rspamd (filter spam keluar + rate limit per pengirim) ----------
-# RSPAMD_MODE: observe (default) = skor & tanda saja, tidak ada yang ditolak
-#              enforce            = skor >= RSPAMD_REJECT ditolak
+# RSPAMD_MODE: enforce (default) = skor >= RSPAMD_REJECT ditolak
+#              observe            = skor & tanda saja, tidak ada yang ditolak
 # RL_MODE     : observe = kelebihan rate hanya ditandai; enforce = kelebihan ditahan (4xx, upstream retry)
 #              off                = rspamd tidak dipasang/dilepas dari Postfix
 # RL_DEFAULT  : batas email per jam per pengirim envelope (default 100)
