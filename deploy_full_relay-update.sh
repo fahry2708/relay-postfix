@@ -75,7 +75,7 @@ case "$RSPAMD_MODE" in observe|enforce|off) ;; *) echo "ERROR: RSPAMD_MODE harus
 if [ "$RSPAMD_MODE" != "off" ]; then
   ask RL_MODE       "Mode rate limit (observe/enforce)" "$([ "$RSPAMD_MODE" = enforce ] && echo enforce || echo observe)"
   case "$RL_MODE" in observe|enforce) ;; *) echo "ERROR: RL_MODE harus observe atau enforce." >&2; exit 1;; esac
-  ask RL_DEFAULT    "Batas email/jam per pengirim"   "100"
+  ask RL_DEFAULT    "Batas email/jam per pengirim"   "300"
   ask RSPAMD_REJECT "Skor reject (mode enforce)"     "15"
   ask_manual RL_OVERRIDES "Batas khusus per alamat, mis. 'cs@domain.tld=300' (kosongkan bila tidak ada)" optional
   ask_manual RL_EXEMPT "Pengirim tanpa batas kirim, mis. akun broadcast (pisah spasi, kosongkan bila tidak ada)" optional
@@ -239,7 +239,7 @@ fi
 #              observe            = skor & tanda saja, tidak ada yang ditolak
 # RL_MODE     : observe = kelebihan rate hanya ditandai; enforce = kelebihan ditahan (4xx, upstream retry)
 #              off                = rspamd tidak dipasang/dilepas dari Postfix
-# RL_DEFAULT  : batas email per jam per pengirim envelope (default 100)
+# RL_DEFAULT  : batas email per jam per pengirim envelope (default 300)
 # RL_OVERRIDES: batas khusus, format "alamat=angka alamat2=angka" (diisi manual, tanpa default)
 # RL_EXEMPT   : pengirim yang dilewati ratelimit sama sekali (settings rspamd), mis. akun broadcast
 if [ "$RSPAMD_MODE" != "off" ]; then
