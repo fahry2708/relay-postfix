@@ -134,7 +134,7 @@ lewat (`milter_default_action = accept`).
 | `RSPAMD_MODE`   | `enforce` | `enforce`: skor ≥ `RSPAMD_REJECT` ditolak. `observe`: skor dan tanda saja, tidak ada yang ditolak. `off`: tanpa rspamd. |
 | `RL_MODE`       | ikut `RSPAMD_MODE` | `observe`: kelebihan rate hanya ditandai `RATELIMITED`. `enforce`: kelebihan ditahan (4xx, upstream retry). Bisa `enforce` walau skor masih `observe`. |
 | `RL_DEFAULT`    | `300`     | Batas email per jam per pengirim envelope |
-| `RL_OVERRIDES`  | **diisi manual** | Batas khusus, mis. `"cs@domain.tld=300 marketing@domain.tld=250"` |
+| `RL_OVERRIDES`  | **diisi manual** | Batas khusus, mis. `"cs@domain.tld=500 marketing@domain.tld=100"` |
 | `RL_EXEMPT`     | **diisi manual** | Pengirim tanpa batas kirim (mis. akun broadcast), pisah spasi. Untuk Telegram, isi juga `ALERT_SENDER_EXCLUDE` di `/etc/relay-alert.conf` |
 | `RSPAMD_REJECT` | `15`      | Ambang skor reject pada mode `enforce` |
 

@@ -77,7 +77,7 @@ if [ "$RSPAMD_MODE" != "off" ]; then
   case "$RL_MODE" in observe|enforce) ;; *) echo "ERROR: RL_MODE harus observe atau enforce." >&2; exit 1;; esac
   ask RL_DEFAULT    "Batas email/jam per pengirim"   "300"
   ask RSPAMD_REJECT "Skor reject (mode enforce)"     "15"
-  ask_manual RL_OVERRIDES "Batas khusus per alamat, mis. 'cs@domain.tld=300' (kosongkan bila tidak ada)" optional
+  ask_manual RL_OVERRIDES "Batas khusus per alamat, mis. 'cs@domain.tld=500' (kosongkan bila tidak ada)" optional
   ask_manual RL_EXEMPT "Pengirim tanpa batas kirim, mis. akun broadcast (pisah spasi, kosongkan bila tidak ada)" optional
   [[ "$RL_DEFAULT" =~ ^[0-9]+$ ]] || { echo "ERROR: RL_DEFAULT harus angka." >&2; exit 1; }
   [[ "$RSPAMD_REJECT" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "ERROR: RSPAMD_REJECT harus angka." >&2; exit 1; }
