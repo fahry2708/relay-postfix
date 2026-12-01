@@ -15,7 +15,7 @@ mailbox server (mynetworks) --SMTP 25/587--> relay Postfix --out1..outN (bind IP
   `transport_maps` (`* outN:`) secara round-robin ke IP berikutnya.
 - RBL di `smtpd_recipient_restrictions`, blokir pengirim via `sender_access` dan `header_checks`.
 - Blokir domain tujuan mati/bot via `recipient_blocklist` (dicek paling depan di port 25 dan 587;
-  email ditolak `554 5.1.2` tanpa masuk antrian). Tambah domain lalu `postmap /etc/postfix/recipient_blocklist`.
+  email ditolak `554 5.1.2` tanpa masuk antrian). Lihat [Blocklist domain tujuan](#blocklist-domain-tujuan).
 - fail2ban jail `postfix` dan `sshd` dengan aksi `route`.
 - DKIM opsional: default ditandatangani di mailbox server upstream; bila selector dan key
   diisi saat deploy, relay ikut menandatangani via OpenDKIM.
@@ -51,7 +51,40 @@ Bila DKIM diisi, relay menandatangani lewat OpenDKIM (`inet:127.0.0.1:8891`) dan
 script mencetak record TXT yang harus ada di DNS.
 
 Script idempotent: `main.cf` dan `master.cf` di-backup (`*.bak-<timestamp>`), blok `outN`
-dibuat ulang, sedangkan `sender_access`/`header_checks`/`sender_hold`/`recipient_blocklist` yang sudah ada tidak ditimpa.
+dibuat ulang, sedangkan `sender_access`/`header_checks`/`sender_hold`/`recipient_blocklist` yang sudah ada tidak ditimpa
+(`recipient_blocklist` hanya ditambah domain baru dari `recipient_blocklist.txt`).
+
+## Blocklist domain tujuan
+
+Domain tujuan yang mati (NXDOMAIN) atau domain bot (mis. dari signup palsu) ditolak di relay
+dengan `554 5.1.2`, jadi tidak masuk antrian, tidak bounce, dan tidak merusak reputasi IP.
+
+- **`recipient_blocklist.txt` (repo)**: daftar bersama, satu domain per baris (`#` = komentar).
+  Saat deploy, domain yang **belum ada** ditambahkan ke `/etc/postfix/recipient_blocklist`.
+  Isi yang sudah ada di server (termasuk entri khusus per relay) tidak ditimpa atau dihapus,
+  sehingga relay baru otomatis dapat daftar ini dan relay lama tinggal deploy ulang.
+- **`/etc/postfix/recipient_blocklist` (server)**: map yang dipakai Postfix. Entri khusus satu
+  relay cukup ditambah di sini, lalu `postmap /etc/postfix/recipient_blocklist && postfix reload`.
+
+Menambah domain ke daftar bersama:
+
+```bash
+dig +short example-mati.tld A; dig example-mati.tld A | grep status   # pastikan NXDOMAIN
+echo "example-mati.tld" >> recipient_blocklist.txt                    # commit ke repo
+sudo bash deploy_full_relay-update.sh                                 # atau tambah manual di server
+```
+
+Mencari kandidat dari bounce hari ini:
+
+```bash
+grep "$(date '+%b %e')" /var/log/mail.log | grep status=bounced \
+  | grep 'Host or domain name not found' | sed -E 's/.*to=<[^@]*@([^>]*)>.*/\1/' | sort -u
+```
+
+Domain yang hidup lagi: hapus dari `recipient_blocklist.txt` **dan** dari
+`/etc/postfix/recipient_blocklist` di tiap relay (deploy tidak pernah menghapus entri), lalu `postmap`.
+Alamat Gmail/Yahoo yang tidak ada (`550 5.1.1`) jangan diblok per alamat di sini; laporkan ke
+pemilik aplikasi pengirim supaya alamat itu ditandai tidak valid.
 
 ## Filter spam keluar (Rspamd)
 

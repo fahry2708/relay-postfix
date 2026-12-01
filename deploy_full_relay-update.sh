@@ -17,6 +17,7 @@
 #
 # Script ini idempotent: aman dijalankan ulang. Blok transport outN di master.cf
 # dibuat ulang dari awal, file map (sender_access, header_checks, sender_hold, recipient_blocklist) tidak ditimpa bila sudah ada.
+# Domain dari recipient_blocklist.txt (di samping script) hanya DITAMBAHKAN ke recipient_blocklist bila belum ada.
 set -euo pipefail
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -450,6 +451,23 @@ if [ ! -f /etc/postfix/recipient_blocklist ]; then
 # Domain tujuan mati/bot: ditolak di relay (port 25 dan 587) tanpa masuk antrian.
 # domain.tld    REJECT 5.1.2 Recipient domain blocked (dead/bot domain)
 EOF
+fi
+# Gabungkan daftar domain dari repo (recipient_blocklist.txt): hanya tambah yang belum ada.
+BL_SRC="$(cd "$(dirname "$0")" && pwd)/recipient_blocklist.txt"
+if [ -f "$BL_SRC" ]; then
+  BL_ADDED=0
+  while read -r d _; do
+    case "$d" in ''|'#'*) continue ;; esac
+    d=$(printf '%s' "$d" | tr 'A-Z' 'a-z')
+    if ! awk -v d="$d" '$1==d{f=1} END{exit !f}' /etc/postfix/recipient_blocklist; then
+      [ "$BL_ADDED" -eq 0 ] && echo "# dari recipient_blocklist.txt repo - $(date +%F)" >> /etc/postfix/recipient_blocklist
+      printf '%-24s REJECT 5.1.2 Recipient domain blocked (dead/bot domain)\n' "$d" >> /etc/postfix/recipient_blocklist
+      BL_ADDED=$((BL_ADDED+1))
+    fi
+  done < "$BL_SRC"
+  echo ">> recipient_blocklist: $BL_ADDED domain baru dari repo."
+else
+  echo ">> recipient_blocklist.txt tidak ditemukan di samping script, daftar domain dilewati."
 fi
 postmap hash:/etc/postfix/sender_access
 postmap hash:/etc/postfix/sender_hold

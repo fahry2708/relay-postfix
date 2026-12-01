@@ -1,0 +1,57 @@
+# Daftar domain tujuan mati/bot yang ditolak di relay (port 25 dan 587).
+# Satu domain per baris; baris kosong dan '#' diabaikan.
+# Saat deploy, domain yang belum ada ditambahkan ke /etc/postfix/recipient_blocklist
+# (isi yang sudah ada di server tidak ditimpa/dihapus).
+# Hanya masukkan domain yang sudah dicek: `dig <domain> A` -> status NXDOMAIN, atau domain bot.
+
+# 2026-11-26: domain bot dari signup depa.id
+wanaivideogenerator.com
+beaujkt.com
+yzcalo.com
+imageeditgpt.com
+theeditai.com
+imgfx.art
+hidesit.net
+
+# 2026-12-01: NXDOMAIN dari bounce depa.id (dicek ulang dengan dig)
+academicheroplus.com
+amelianet.co.id
+bangfaisal.com
+buka-brimo-disini.de
+caliphdev.my.id
+celiparty.com
+chatgpt-ar.com
+cwrotzxks.com
+digips.id
+dockerbike.com
+fplq.xyz
+gmail.con
+gravsec.com
+greyrat.me
+imowebdev.com
+indowebiz.co.id
+ini.wfdin.com
+jagadhost.com
+jefanyastore.biz.id
+kikihosting.my.id
+lapluz.xyz
+lcdnl.app
+milkgitter.com
+murata.co.id
+napa.my.id
+noxzypedia.com
+page.edu.pl
+pwyemail.com
+reviewfood.vn
+sakohamzanwadi.org
+sasamelon.com
+somsupport.xyz
+spasi.blog
+tigacloud.com
+udrohan.com
+udrohan.online
+usabtc.app
+wonsacloud.com
+xkabrute.xyz
+zaragohost.com
+zexxa.tech
