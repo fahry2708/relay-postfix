@@ -159,35 +159,48 @@ def cmd_sender(args):
 
 
 def cmd_blocklist(args):
+    # Kunci boleh domain (domain.tld) atau alamat lengkap (user@domain.tld), sesuai access(5).
     if len(args) < 2 or args[0] not in ("add", "del"):
-        out(False, "gunakan: blocklist add|del DOMAIN...")
-    doms, bad = [], []
+        out(False, "gunakan: blocklist add|del DOMAIN|ALAMAT...")
+    keys, bad = [], []
     for d in args[1:]:
-        v = valid_domain(d)
-        (doms if v else bad).append(v or d)
-    if bad or not doms or len(doms) > 500:
-        out(False, "domain tidak valid: " + ", ".join(bad[:10]))
-    protected = {"gmail.com", "googlemail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com"}
-    if args[0] == "add" and protected.intersection(doms):
-        out(False, "domain penyedia besar tidak boleh diblokir: " + ", ".join(protected.intersection(doms)))
+        v = valid_sender(d)
+        (keys if v else bad).append(v or d)
+    if bad or not keys or len(keys) > 2000:
+        out(False, "domain/alamat tidak valid: " + ", ".join(bad[:10]))
+    keys = list(dict.fromkeys(keys))
     if args[0] == "del":
-        ds = set(doms)
+        ks = set(keys)
         changed = rewrite_map(BLOCK_MAP, lambda ls: drop_empty_panel_headers(
-            [l for l in ls if key_of(l) not in ds]))
-        out(True, "%d domain dihapus" % len(doms) if changed else "domain tidak ada di blocklist")
+            [l for l in ls if key_of(l) not in ks]))
+        out(True, "%d entri dihapus" % len(keys) if changed else "tidak ada di blocklist")
+    protected = {"gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.id", "outlook.com", "hotmail.com",
+                 "live.com", "icloud.com"}
+    skipped = [k for k in keys if k in protected]
+    keys = [k for k in keys if k not in protected]
     added = []
 
     def tf(ls):
         have = {key_of(l) for l in ls}
-        new = [d for d in doms if d not in have]
+        new = [k for k in keys if k not in have]
         if new:
             ls.append("# via panel - %s" % time.strftime("%Y-%m-%d %H:%M"))
-            for d in new:
-                ls.append("%-24s REJECT 5.1.2 Recipient domain blocked (dead/bot domain)" % d)
-                added.append(d)
+            for k in new:
+                if "@" in k:
+                    ls.append("%-40s REJECT 5.1.1 Recipient address blocked (bounced before)" % k)
+                else:
+                    ls.append("%-24s REJECT 5.1.2 Recipient domain blocked (dead/bot domain)" % k)
+                added.append(k)
         return ls
-    rewrite_map(BLOCK_MAP, tf)
-    out(True, "%d domain ditambahkan" % len(added), added=added)
+    if keys:
+        rewrite_map(BLOCK_MAP, tf)
+    n_addr = sum(1 for k in added if "@" in k)
+    msg = "%d alamat + %d domain ditambahkan ke blocklist" % (n_addr, len(added) - n_addr)
+    if len(keys) > len(added):
+        msg += ", %d sudah ada" % (len(keys) - len(added))
+    if skipped:
+        msg += ", dilewati (penyedia besar): " + ", ".join(skipped)
+    out(True, msg, added=added)
 
 
 def cmd_f2b(args):

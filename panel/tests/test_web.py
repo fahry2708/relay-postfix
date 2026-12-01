@@ -169,3 +169,49 @@ def test_dns_name_validation():
     from relay_panel import sysinfo
     for bad in ["-f/var/log/auth.log", "+short", "a b.com", "x", "../x.com"]:
         assert sysinfo.dns_status(bad) == "INVALID"
+
+
+def _calls():
+    p = os.path.join(TMP, "calls")
+    return open(p).read() if os.path.exists(p) else ""
+
+
+def test_gagal_block_selected_addresses_and_domains():
+    c = TestClient(web.app)
+    tok = login(c, "admin1")
+    before = len(_calls())
+    r = c.post("/gagal/aksi", data={"aksi": "blok_alamat", "pilih": ["Nobody@Gmail.com", "x@zzz-no-domain.tld"],
+                                    "csrf": tok, "qs": "status=final"}, follow_redirects=False)
+    assert r.headers["location"].startswith("/gagal?status=final&msg=")
+    r = c.post("/gagal/aksi", data={"aksi": "blok_domain", "pilih": ["a@mati9.tld", "b@mati9.tld"],
+                                    "csrf": tok}, follow_redirects=False)
+    new = _calls()[before:]
+    assert "blocklist add nobody@gmail.com x@zzz-no-domain.tld" in new
+    assert "blocklist add mati9.tld\n" in new
+
+
+def test_gagal_bulk_filter_requires_category_and_admin():
+    c = TestClient(web.app)
+    tok = login(c, "admin1")
+    r = c.post("/gagal/aksi", data={"aksi": "blok_alamat_filter", "csrf": tok, "qs": "status=final"},
+               follow_redirects=False)
+    assert "err=" in r.headers["location"]
+    before = len(_calls())
+    r = c.post("/gagal/aksi", data={"aksi": "blok_alamat_filter", "csrf": tok,
+                                    "qs": "dari=2020-01-01&sampai=2030-01-01&kategori=akun_tidak_ada"},
+               follow_redirects=False)
+    assert "blocklist add nobody@gmail.com" in _calls()[before:]
+    v = TestClient(web.app)
+    vt = login(v, "lihat1")
+    r = v.post("/gagal/aksi", data={"aksi": "blok_alamat", "pilih": ["a@b.com"], "csrf": vt}, follow_redirects=False)
+    assert "err=role" in r.headers["location"]
+
+
+def test_gagal_page_has_bulk_controls_for_admin_only():
+    c = TestClient(web.app)
+    login(c, "admin1")
+    html = c.get("/gagal?dari=2020-01-01&sampai=2030-01-01&kategori=akun_tidak_ada").text
+    assert "Blokir semua hasil filter" in html and 'name="pilih"' in html
+    v = TestClient(web.app)
+    login(v, "lihat1")
+    assert 'name="pilih"' not in v.get("/gagal?dari=2020-01-01&sampai=2030-01-01").text

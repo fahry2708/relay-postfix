@@ -234,11 +234,11 @@ sudo bash panel/install_panel.sh
 | Menu | Isi |
 |---|---|
 | Ringkasan | Terkirim/ditunda/bounce/ditolak hari ini, grafik 24 jam, antrian, status layanan, per IP keluar (`outN`) + % ditunda ke Gmail/Yahoo/Microsoft + status blacklist, pengirim terbanyak vs batas |
-| Tidak Terkirim | Bounce/kedaluwarsa/dihapus per kategori (akun/domain tidak ada, kotak masuk penuh, ditolak spam, ...), filter tanggal/pengirim/domain, **unduh CSV** |
+| Tidak Terkirim | Bounce/kedaluwarsa/dihapus per kategori (akun/domain tidak ada, kotak masuk penuh, ditolak spam, ...), filter tanggal/pengirim/domain, **unduh CSV**; admin: **blokir alamat/domain penerima** (terpilih atau semua hasil filter kategori akun/domain tidak ada) supaya relay berhenti mengirim ke alamat mati |
 | Antrian | Isi `postqueue` + alasan; admin: kirim ulang, tahan, lepas, hapus, flush |
 | Log Email | Cari alamat, queue ID, subject, message-id, IP login; detail per email (riwayat kirim, skor + simbol rspamd, baris `mail.log` asli) |
 | Pengirim & Blokir | Akun di `sender_hold` (HOLD/REJECT, admin bisa tambah/hapus), volume per pengirim vs ratelimit, akun login dari banyak IP, kena ratelimit, IP fail2ban (+ buka blokir) |
-| Blocklist Domain | Isi `recipient_blocklist`, kandidat dari bounce 7 hari + cek DNS, tambah/hapus |
+| Blocklist Domain | Isi `recipient_blocklist` (domain `5.1.2` dan alamat `5.1.1`), kandidat dari bounce 7 hari + cek DNS, tambah/hapus |
 | Rspamd | Sebaran skor, simbol teratas, email ditolak, skor tertinggi, `TEST_MAIL_ONLY` |
 | Riwayat | Semua aksi di panel (siapa, kapan, hasil), log hapus otomatis, alert lokal |
 | Pengguna | Admin: tambah user `admin`/`viewer`, reset password, nonaktifkan. Semua: ganti password sendiri |

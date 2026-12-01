@@ -234,7 +234,7 @@ def day_start(ts=None):
 
 
 def parse_range(request, default_days=1):
-    q = request.query_params
+    q = getattr(request, "query_params", request)   # Request atau QueryParams
 
     def p(v):
         try:
@@ -345,7 +345,7 @@ def ringkasan(request: Request):
 
 # ---------- Tidak terkirim ----------
 def gagal_query(request):
-    q = request.query_params
+    q = getattr(request, "query_params", request)
     start, end, dari, sampai = parse_range(request)
     where = ["d.ts>=?", "d.ts<?"]
     args = [start, end]
@@ -387,8 +387,50 @@ def gagal(request: Request):
                        args).fetchall()
     by_snd = c.execute("SELECT m.sender, COUNT(*) n " + base + " GROUP BY m.sender ORDER BY n DESC LIMIT 10",
                        args).fetchall()
+    blocked = {e["key"].lower() for e in sysinfo.read_map("recipient_blocklist")}
     return render(request, "gagal.html", s, rows=rows, total=total, page=pg, pages=(total + PAGE - 1) // PAGE,
-                  f=f, by_cat=by_cat, by_dom=by_dom, by_snd=by_snd, qs=request.url.query)
+                  f=f, by_cat=by_cat, by_dom=by_dom, by_snd=by_snd, qs=request.url.query, blocked=blocked,
+                  can_bulk=f["kategori"] in BULK_CATEGORIES)
+
+
+# Kategori yang aman diblokir massal: alamat/domain yang memang tidak bisa menerima email.
+BULK_CATEGORIES = ("akun_tidak_ada", "akun_nonaktif", "domain_tidak_ada")
+BULK_MAX = 2000
+
+
+@app.post("/gagal/aksi")
+async def gagal_aksi(request: Request):
+    """Blokir alamat/domain penerima yang gagal supaya relay tidak terus mengirim ke sana."""
+    from starlette.datastructures import QueryParams
+    s = session(request)
+    form = await form_checked(request, s)
+    act = form.get("aksi", "")
+    qs = form.get("qs", "")
+    back = "/gagal" + ("?" + qs if qs else "")
+    pilih = [r.strip().lower() for r in form.getlist("pilih") if r.strip()]
+    if act == "blok_alamat_filter":
+        params = QueryParams(qs)
+        if params.get("kategori") not in BULK_CATEGORIES:
+            return flash_redirect(back, {"ok": False, "message": "pilih filter kategori akun/domain tidak ada dulu"})
+        where, args, f = gagal_query(params)
+        pilih = [r[0] for r in conn().execute(
+            "SELECT DISTINCT d.rcpt FROM deliveries d LEFT JOIN messages m ON m.id=d.msg_id WHERE " + where +
+            " LIMIT ?", args + [BULK_MAX + 1])]
+        if len(pilih) > BULK_MAX:
+            return flash_redirect(back, {"ok": False, "message": "lebih dari %d alamat, persempit filter tanggal" % BULK_MAX})
+        act = "blok_domain" if params.get("kategori") == "domain_tidak_ada" else "blok_alamat"
+    if act == "blok_domain":
+        targets = sorted({r.rsplit("@", 1)[-1] for r in pilih})
+    elif act == "blok_alamat":
+        targets = sorted({r for r in pilih if "@" in r})
+    else:
+        return flash_redirect(back, {"ok": False, "message": "aksi tidak dikenal"})
+    if not targets:
+        return flash_redirect(back, {"ok": False, "message": "pilih penerima dulu"})
+    res = actions.run(["blocklist", "add"] + targets[:BULK_MAX])
+    actions.audit(conn(), s["username"], client_ip(request), "gagal_" + act,
+                  "%d target: %s" % (len(targets), " ".join(targets[:40])), res)
+    return flash_redirect(back, res)
 
 
 def csv_safe(v):
@@ -616,6 +658,8 @@ def blocklist(request: Request):
     now = int(time.time())
     hits = dict(c.execute("SELECT substr(rcpt, instr(rcpt,'@')+1) dom, COUNT(*) FROM rejects WHERE kind='blocklist' "
                           "AND ts>=? GROUP BY dom", (now - 30 * 86400,)).fetchall())
+    hits.update(c.execute("SELECT rcpt, COUNT(*) FROM rejects WHERE kind='blocklist' AND ts>=? GROUP BY rcpt",
+                          (now - 30 * 86400,)).fetchall())
     cand = [r for r in c.execute(
         "SELECT rdomain, COUNT(*) n, COUNT(DISTINCT rcpt) u, MAX(ts) last FROM deliveries WHERE ts>=? AND "
         "category='domain_tidak_ada' AND rdomain!='' GROUP BY rdomain ORDER BY n DESC LIMIT 60",

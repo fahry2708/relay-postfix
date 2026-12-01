@@ -32,7 +32,7 @@
     <div class="card-head"><h2>Tambah manual</h2></div>
     {% if s.role == 'admin' %}
     <form method="post" action="/blocklist/aksi" class="form-stack">{{ csrf(s) }}
-      <label>Domain (pisahkan dengan spasi atau baris baru)
+      <label>Domain atau alamat (pisahkan dengan spasi / baris baru)
         <textarea name="domain" rows="5" placeholder="contoh-mati.tld&#10;bot-domain.xyz"></textarea></label>
       <button name="aksi" value="add" class="primary">{{ icon('plus') }}Tambahkan</button>
     </form>
@@ -44,12 +44,12 @@
 
 <form method="post" action="/blocklist/aksi" class="card flush">{{ csrf(s) }}
   <div class="card-head"><h2>Daftar blokir</h2>
-    <span class="quicksearch inline-search">{{ icon('search') }}<input form="bl-search" name="q" value="{{ filt }}" placeholder="Cari domain"></span></div>
+    <span class="quicksearch inline-search">{{ icon('search') }}<input form="bl-search" name="q" value="{{ filt }}" placeholder="Cari domain / alamat"></span></div>
   {% if entries %}
   {% if s.role == 'admin' %}<div class="bulkbar"><span class="label" data-selected-count="pilih">Pilih domain</span>
     <button class="sm danger" name="aksi" value="del" data-confirm="Hapus domain terpilih dari blocklist? Email ke domain itu akan dikirim lagi.">{{ icon('trash') }}Hapus terpilih</button></div>{% endif %}
   <div class="table-wrap"><table class="rows">
-    <thead><tr>{% if s.role == 'admin' %}<th><input type="checkbox" data-checkall="pilih" aria-label="pilih semua"></th>{% endif %}<th>Domain</th><th class="num">Ditolak 30 hari</th><th>Kelompok</th></tr></thead>
+    <thead><tr>{% if s.role == 'admin' %}<th><input type="checkbox" data-checkall="pilih" aria-label="pilih semua"></th>{% endif %}<th>Domain / alamat</th><th class="num">Ditolak 30 hari</th><th>Kelompok</th></tr></thead>
     <tbody>
     {% for e in entries %}
       <tr>{% if s.role == 'admin' %}<td><input type="checkbox" name="pilih" value="{{ e.key }}"></td>{% endif %}

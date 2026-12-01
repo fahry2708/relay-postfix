@@ -84,7 +84,7 @@ def reject_kind(action, text):
         if re.search(r"\b4\.\d\.\d", t) or "ratelimit" in t or "rate limit" in t or "try again" in t:
             return "ratelimit"
         return "rspamd"
-    if "recipient domain blocked" in t:
+    if "recipient domain blocked" in t or "recipient address blocked" in t:
         return "blocklist"
     if "blocked using" in t:
         return "rbl"

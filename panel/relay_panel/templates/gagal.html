@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, pager, status, cat, empty %}
+{% from "_macros.html" import icon, pager, status, cat, empty, csrf %}
 {% block title %}Tidak Terkirim{% endblock %}
 {% block subtitle %}Penerima yang gagal menerima email · {{ f.dari }} s.d. {{ f.sampai }}{% endblock %}
 {% block actions %}<a class="btn primary" href="/gagal.csv?{{ qs }}">{{ icon('download') }}Unduh CSV</a>{% endblock %}
@@ -33,16 +33,32 @@
     {% else %}{{ empty('Tidak ada data.', 'check-circle') }}{% endif %}</section>
 </div>
 
-<section class="card flush">
+<form method="post" action="/gagal/aksi" class="card flush">
+  {{ csrf(s) }}<input type="hidden" name="qs" value="{{ qs }}">
   <div class="card-head"><h2>{{ '{:,}'.format(total).replace(',', '.') }} penerima</h2><span class="hint">Klik waktu untuk melihat detail email</span></div>
+  {% if s.role == 'admin' and rows %}
+  <div class="bulkbar">
+    <span class="label" data-selected-count="pilih">Pilih penerima di tabel</span>
+    <button class="sm" name="aksi" value="blok_alamat" data-confirm="Blokir alamat terpilih? Email berikutnya ke alamat itu langsung ditolak relay (5.1.1).">{{ icon('ban') }}Blokir alamat</button>
+    <button class="sm" name="aksi" value="blok_domain" data-confirm="Blokir SELURUH domain dari penerima terpilih? Semua alamat di domain itu akan ditolak. Gmail/Yahoo/Outlook otomatis dilewati.">{{ icon('globe') }}Blokir domain</button>
+    <span class="spacer"></span>
+    {% if can_bulk %}
+      <button class="sm danger" name="aksi" value="blok_alamat_filter" data-confirm="Blokir semua {{ 'domain' if f.kategori == 'domain_tidak_ada' else 'alamat' }} hasil filter ini ({{ total }} baris, maks. 2000 unik)?">{{ icon('ban') }}Blokir semua hasil filter</button>
+    {% else %}
+      <span class="small muted">Filter kategori Akun tidak ada / nonaktif / Domain tidak ada untuk blokir massal</span>
+    {% endif %}
+  </div>
+  {% endif %}
   {% if rows %}
   <div class="table-wrap"><table class="rows">
-    <thead><tr><th>Waktu</th><th>Penerima</th><th>Pengirim</th><th>Status</th><th>Kategori</th><th>Alasan dari server tujuan</th></tr></thead>
+    <thead><tr>{% if s.role == 'admin' %}<th><input type="checkbox" data-checkall="pilih" aria-label="pilih semua"></th>{% endif %}
+      <th>Waktu</th><th>Penerima</th><th>Pengirim</th><th>Status</th><th>Kategori</th><th>Alasan dari server tujuan</th></tr></thead>
     <tbody>
-    {% for r in rows %}
+    {% for r in rows %}{% set isblk = r.rcpt in blocked or r.rdomain in blocked %}
       <tr>
+        {% if s.role == 'admin' %}<td>{% if not isblk %}<input type="checkbox" name="pilih" value="{{ r.rcpt }}" aria-label="pilih {{ r.rcpt }}">{% endif %}</td>{% endif %}
         <td class="nowrap"><a href="/log/{{ r.mid }}">{{ r.ts | ts }}</a></td>
-        <td><span class="mono cell-main">{{ r.rcpt }}</span></td>
+        <td><span class="mono cell-main">{{ r.rcpt }}</span>{% if isblk %} <span class="pill plain accent">diblokir</span>{% endif %}</td>
         <td class="small">{{ r.sender or '–' }}</td>
         <td>{{ status(r.status) }}</td>
         <td>{{ cat(r.category) }}</td>
@@ -53,5 +69,8 @@
   </table></div>
   {{ pager(page, pages, qs) }}
   {% else %}{{ empty('Tidak ada email gagal untuk filter ini.', 'check-circle') }}{% endif %}
-</section>
+</form>
+<div class="callout">Email yang sudah bounce tidak bisa dikirim ulang (sudah keluar dari relay). Blokir alamat/domain yang mati
+  supaya relay tidak terus mengirim ke sana dan reputasi IP di Gmail tetap baik. Daftar blokir dikelola di menu
+  <a href="/blocklist">Blocklist Domain</a>.</div>
 {% endblock %}
