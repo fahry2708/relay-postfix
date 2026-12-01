@@ -131,15 +131,24 @@ EOF
 ln -sf "$NG" /etc/nginx/sites-enabled/relay-grafana.conf
 rm -f /etc/nginx/sites-enabled/relay-acme.conf
 
+# fail2ban hanya di-reload bila file filter/jail berubah. JANGAN restart: dengan puluhan ribu ban,
+# stop fail2ban bisa 90 detik (socket hilang, ban dilepas lalu dipasang ulang).
+F2B_CHANGED=0
+f2b_put() {   # f2b_put <tujuan>  (isi dari stdin)
+  local tmp; tmp=$(mktemp)
+  cat > "$tmp"
+  if ! cmp -s "$tmp" "$1"; then install -m 644 "$tmp" "$1"; F2B_CHANGED=1; fi
+  rm -f "$tmp"
+}
 if [ "$RSPAMD_UI_PUBLIC" = "1" ]; then
-  cat > /etc/fail2ban/filter.d/nginx-rspamd-auth.conf <<'EOF'
+  f2b_put /etc/fail2ban/filter.d/nginx-rspamd-auth.conf <<'EOF'
 [Definition]
 # 403 dari web UI rspamd = password salah / tanpa password
 # (fail2ban membuang bagian tanggal [..] sebelum pencocokan, jadi jangan cocokkan \[...\])
 failregex = ^<HOST> .*"(GET|POST) /rspamd/\S* HTTP/[0-9.]+" 403
 ignoreregex =
 EOF
-  cat > /etc/fail2ban/jail.d/rspamd-ui.conf <<'EOF'
+  f2b_put /etc/fail2ban/jail.d/rspamd-ui.conf <<'EOF'
 [rspamd-ui]
 enabled  = true
 port     = 80,443
@@ -150,9 +159,12 @@ findtime = 600
 bantime  = 3600
 action   = route
 EOF
-  systemctl restart fail2ban || true
-else
+elif [ -f /etc/fail2ban/jail.d/rspamd-ui.conf ]; then
   rm -f /etc/fail2ban/jail.d/rspamd-ui.conf
+  F2B_CHANGED=1
+fi
+if [ "$F2B_CHANGED" = "1" ] && systemctl is-active --quiet fail2ban; then
+  fail2ban-client reload >/dev/null || systemctl restart fail2ban || true
 fi
 
 # Grafana: sub-path /grafana/ bila panel aktif, root bila tidak.

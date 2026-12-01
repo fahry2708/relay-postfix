@@ -622,6 +622,11 @@ def pengirim(request: Request):
         (now - 7 * 86400,)).fetchall()
     held = Counter(i["sender"] for i in sysinfo.queue()["items"] if i["queue"] == "hold")
     f2b = sysinfo.cached("f2b", 30, lambda: actions.run(["f2b", "status"]))
+    if not f2b.get("ok"):
+        with sysinfo._lock:              # jangan simpan kegagalan di cache
+            sysinfo._cache.pop("f2b", None)
+        if "socket" in str(f2b.get("message", "")).lower():
+            f2b = dict(f2b, message="fail2ban sedang restart atau tidak berjalan. Muat ulang halaman sebentar lagi.")
     return render(request, "pengirim.html", s, rl=rl, vol_rows=vol_rows, multi=multi, rl_hits=rl_hits,
                   rl_marks=rl_marks, blocked=blocked, held=held, hold_map=sysinfo.read_map("sender_hold"),
                   access_map=sysinfo.read_map("sender_access"), f2b=f2b)
