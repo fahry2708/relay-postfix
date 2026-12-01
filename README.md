@@ -41,6 +41,7 @@ sudo NONINTERACTIVE=1 RELAY_IPS="192.0.2.10 192.0.2.11" \
 | `DKIM_SELECTOR` | **diisi manual**; kosong = relay tidak menandatangani          |
 | `DKIM_DOMAIN`   | sama dengan `DOMAIN`                                           |
 | `DKIM_KEY_PATH` | **wajib diisi manual** bila `DKIM_SELECTOR` diisi (private key PEM) |
+| `FULLBOX_MAX_AGE` | `6` jam; hapus deferred kotak masuk penuh, `0` = nonaktif |
 
 `MYNETWORKS` default hanya berisi jaringan private. Bila mailbox server upstream memakai
 IP publik, tambahkan IP-nya (`/32`) saat deploy, kalau tidak relay akan menolak mail darinya.
@@ -85,6 +86,19 @@ Domain yang hidup lagi: hapus dari `recipient_blocklist.txt` **dan** dari
 `/etc/postfix/recipient_blocklist` di tiap relay (deploy tidak pernah menghapus entri), lalu `postmap`.
 Alamat Gmail/Yahoo yang tidak ada (`550 5.1.1`) jangan diblok per alamat di sini; laporkan ke
 pemilik aplikasi pengirim supaya alamat itu ditandai tidak valid.
+
+## Hapus deferred kotak masuk penuh
+
+`relay-fullbox-purge.sh` (dipasang ke `/usr/local/bin`, cron `/etc/cron.d/relay-fullbox-purge` tiap 15 menit)
+menghapus email deferred yang **semua** penerimanya gagal karena kotak masuk penuh
+(mis. Gmail `452 4.2.2 ... out of storage space`, `mailbox full`, `over quota`) dan sudah antre
+lebih dari `FULLBOX_MAX_AGE` jam (default `6`). Kotak masuk penuh jarang pulih cepat; tanpa ini email
+dicoba ulang sampai `maximal_queue_lifetime` lalu bounce, dan grafik deferred terus naik.
+
+- Deferred dengan alasan lain (timeout, DNS) atau penerima campuran tidak disentuh.
+- Yang dihapus dicatat di `/var/log/relay-fullbox-purge.log`; pengirim tidak menerima bounce.
+- Cek dulu tanpa menghapus: `DRY_RUN=1 MAX_AGE_HOURS=6 relay-fullbox-purge.sh`.
+- Ubah batas jam: deploy ulang dengan `FULLBOX_MAX_AGE=<jam>`; `FULLBOX_MAX_AGE=0` mematikan cron.
 
 ## Filter spam keluar (Rspamd)
 
