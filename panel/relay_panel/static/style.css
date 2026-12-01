@@ -337,3 +337,7 @@ td form.inline + form.inline { display: inline-flex; gap: 6px; }
 .kpis.compact .kpi-ic { width: 30px; height: 30px; top: 12px; right: 12px; }
 .kpis.compact .kpi-label { min-height: 30px; }
 @media (max-width: 600px) { .kpi { padding: 12px; } }
+.grid2.flat { margin-bottom: 0; }
+.grid2, .grid3, .grid-main { align-items: start; }
+#volume .bar-track { min-width: 50px; }
+#volume td:last-child { padding-left: 4px; }

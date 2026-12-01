@@ -39,23 +39,75 @@
     {% endif %}
   </section>
 
-  <section class="card">
-    <div class="card-head"><h2>Volume per pengirim</h2><span class="hint">1 jam terakhir vs batas</span></div>
+  <section class="card" id="volume">
+    <div class="card-head"><h2>Volume per pengirim</h2><span class="hint">1 jam terakhir vs batas kirim</span></div>
     {% if vol_rows %}
-    <table class="rows">
+    <div class="table-wrap"><table class="rows">
       <thead><tr><th>Pengirim</th><th class="num">1 jam</th><th class="num">24 jam</th><th>Pemakaian batas</th></tr></thead>
       <tbody>
       {% for v in vol_rows %}
-        <tr><td><a href="/log?pengirim={{ v.sender | urlencode }}">{{ v.sender }}</a></td><td class="num">{{ v.h1 }}</td><td class="num">{{ v.h24 }}</td>
+        <tr><td><a href="/log?pengirim={{ v.sender | urlencode }}">{{ v.sender }}</a>
+            <span class="cell-sub">{% if v.jenis != 'bawaan' %}<span class="pill plain {{ 'accent' if v.jenis == 'khusus' else 'good' }}">{{ 'batas khusus' if v.jenis == 'khusus' else 'tanpa batas' }}</span> {% endif %}{% if s.role == 'admin' %}<a href="?atur={{ v.sender | urlencode }}#batas">Atur batas</a>{% endif %}</span></td>
+          <td class="num">{{ v.h1 }}</td><td class="num">{{ v.h24 }}</td>
           <td>{% if v.limit %}<div class="meter-row"><div class="bar-track"><div class="bar-fill {{ 'bad' if v.pct >= 100 else ('warn' if v.pct >= 80) }} w{{ ((v.pct if v.pct < 100 else 100) / 5) | round | int * 5 }}"></div></div>
-            <span class="small num {{ 't-bad' if v.pct >= 100 else ('t-warn' if v.pct >= 80) }}">{{ '%.0f' % v.pct }}%</span></div>
-            {% else %}<span class="pill accent plain">tanpa batas</span>{% endif %}</td></tr>
+            <span class="small num {{ 't-bad' if v.pct >= 100 else ('t-warn' if v.pct >= 80) }}">{{ v.h1 }}/{{ v.limit }}</span></div>
+            {% else %}<span class="muted small">tidak dibatasi</span>{% endif %}</td>
+</tr>
       {% endfor %}
       </tbody>
-    </table>
+    </table></div>
     {% else %}{{ empty('Belum ada data.') }}{% endif %}
   </section>
 </div>
+
+<section class="card" id="batas">
+  <div class="card-head"><h2>Batas kirim email</h2>
+    <span class="hint">rspamd ratelimit · {{ 'enforce: kelebihan ditahan sementara (4xx), server pengirim mencoba lagi' if rl.enforce else 'observe: kelebihan hanya ditandai' }}</span></div>
+  <div class="grid2 flat">
+    <div>
+      <h3>Batas bawaan per pengirim</h3>
+      {% if s.role == 'admin' %}
+      <form method="post" action="/pengirim/aksi" class="toolbar">{{ csrf(s) }}
+        <label>Email per jam<input type="number" name="batas" min="1" max="100000" value="{{ rl.limit }}" required class="short"></label>
+        <button name="aksi" value="batas_default" data-confirm="Ubah batas bawaan untuk SEMUA pengirim tanpa batas khusus?">{{ icon('check') }}Simpan</button>
+      </form>
+      {% else %}<p><b>{{ rl.limit }}</b> email per jam</p>{% endif %}
+
+      <h3>Atur batas pengirim tertentu</h3>
+      {% if s.role == 'admin' %}
+      <form method="post" action="/pengirim/aksi" class="toolbar">{{ csrf(s) }}
+        <label class="grow">Alamat pengirim<input name="alamat" required placeholder="cs@domain.tld" value="{{ request.query_params.get('atur', '') }}" {{ 'autofocus' if request.query_params.get('atur') }}></label>
+        <label>Email per jam<input type="number" name="batas" min="1" max="100000" class="short" placeholder="{{ rl.limit }}"></label>
+        <button name="aksi" value="batas_set" class="primary">{{ icon('check') }}Set batas</button>
+        <button name="aksi" value="batas_bebas" data-confirm="Bebaskan pengirim ini dari batas kirim? Cocok untuk akun broadcast resmi saja.">Tanpa batas</button>
+        <button name="aksi" value="batas_unset">Kembalikan ke bawaan</button>
+      </form>
+      <p class="small muted">Perubahan langsung berlaku (rspamd di-reload setelah konfigurasi dicek). Isi batas lalu <b>Set batas</b>;
+        <b>Tanpa batas</b> tidak butuh angka.</p>
+      {% endif %}
+    </div>
+    <div>
+      <h3>Batas khusus &amp; tanpa batas</h3>
+      {% if rl.overrides or rl.exempt %}
+      <table class="rows">
+        <thead><tr><th>Pengirim</th><th>Batas</th>{% if s.role == 'admin' %}<th></th>{% endif %}</tr></thead>
+        <tbody>
+        {% for a, n in rl.overrides | dictsort %}
+          <tr><td class="mono">{{ a }}</td><td><span class="pill accent">{{ n }} / jam</span></td>
+            {% if s.role == 'admin' %}<td class="num"><form method="post" action="/pengirim/aksi" class="inline">{{ csrf(s) }}<input type="hidden" name="alamat" value="{{ a }}">
+              <button class="sm" name="aksi" value="batas_unset">Hapus</button></form></td>{% endif %}</tr>
+        {% endfor %}
+        {% for a in rl.exempt %}
+          <tr><td class="mono">{{ a }}</td><td><span class="pill good">tanpa batas</span></td>
+            {% if s.role == 'admin' %}<td class="num"><form method="post" action="/pengirim/aksi" class="inline">{{ csrf(s) }}<input type="hidden" name="alamat" value="{{ a }}">
+              <button class="sm" name="aksi" value="batas_unset" data-confirm="Kembalikan {{ a }} ke batas bawaan {{ rl.limit }}/jam?">Hapus</button></form></td>{% endif %}</tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}{{ empty('Semua pengirim memakai batas bawaan.') }}{% endif %}
+    </div>
+  </div>
+</section>
 
 <div class="grid2">
   <section class="card">
@@ -100,18 +152,35 @@
     {% else %}{{ empty('Tidak ada.', 'check-circle') }}{% endif %}
   </section>
 
-  <section class="card">
-    <div class="card-head"><h2>IP diblokir fail2ban</h2></div>
-    {% if not f2b.ok %}<p class="muted">Tidak bisa membaca fail2ban: {{ f2b.message }}</p>{% endif %}
-    {% for jail, info in (f2b.jails or {}).items() %}
-      <h3>{{ jail }} <span class="muted small">· total pernah diblokir {{ info.total }}</span></h3>
-      {% for ip in info.banned %}
+  <section class="card" id="fail2ban">
+    <div class="card-head"><h2>fail2ban</h2><span class="hint">IP yang diblokir karena login/akses gagal berulang</span></div>
+    <form method="get" action="/pengirim#fail2ban" class="toolbar">
+      <label class="grow">Cari IP<input name="ip" value="{{ ipq }}" placeholder="mis. 185.220. atau 1.2.3.4"></label>
+      <button class="primary">{{ icon('search') }}Cari</button>
+      {% if ipq %}<a class="btn ghost" href="/pengirim#fail2ban">Reset</a>{% endif %}
+    </form>
+    {% if not f2b.ok %}<div class="toast bad mt-lg">{{ icon('alert') }}<span>{{ f2b.message }}</span></div>{% endif %}
+    {% for jail, info in f2b_view.items() %}
+      <h3>{{ jail }} <span class="muted small">· {{ info.count }} diblokir sekarang · {{ info.total }} sejak fail2ban start</span></h3>
+      {% if ipq %}<p class="small {{ 't-bad' if info.matches else 'muted' }}">{{ info.matches }} IP cocok dengan "{{ ipq }}"</p>{% endif %}
+      {% for ip in info.shown %}
         <div class="ipban"><span class="mono">{{ ip }}</span>
+          <span><a class="small" href="/log?q={{ ip }}">log</a>
           {% if s.role == 'admin' %}<form method="post" action="/pengirim/aksi" class="inline">{{ csrf(s) }}
             <input type="hidden" name="jail" value="{{ jail }}"><input type="hidden" name="ip" value="{{ ip }}">
-            <button name="aksi" value="unban" class="sm" data-confirm="Buka blokir {{ ip }} di jail {{ jail }}?">Buka blokir</button></form>{% endif %}</div>
-      {% else %}<p class="small muted">Tidak ada IP yang sedang diblokir.</p>{% endfor %}
+            <button name="aksi" value="unban" class="sm" data-confirm="Buka blokir {{ ip }} di jail {{ jail }}?">Buka blokir</button></form>{% endif %}</span></div>
+      {% else %}{% if not ipq %}<p class="small muted">Tidak ada IP yang sedang diblokir.</p>{% endif %}{% endfor %}
+      {% if info.matches > info.shown | length %}<p class="small muted">+{{ info.matches - info.shown | length }} IP lain; persempit dengan pencarian.</p>{% endif %}
     {% endfor %}
+    {% if s.role == 'admin' and f2b_view %}
+    <h3>Blokir IP manual</h3>
+    <form method="post" action="/pengirim/aksi" class="toolbar">{{ csrf(s) }}
+      <label class="grow">IP<input name="ip" required placeholder="1.2.3.4" value="{{ ipq if ipq.count('.') == 3 or ':' in ipq }}"></label>
+      <label>Jail<select name="jail">{% for jail in f2b_view %}<option {{ 'selected' if jail == 'sshd' }}>{{ jail }}</option>{% endfor %}</select></label>
+      <button name="aksi" value="ban" class="danger" data-confirm="Blokir IP ini di fail2ban?">{{ icon('ban') }}Blokir</button>
+    </form>
+    <p class="small muted">IP privat dan IP server upstream (mynetworks) tidak bisa diblokir dari sini.</p>
+    {% endif %}
   </section>
 </div>
 {% endblock %}

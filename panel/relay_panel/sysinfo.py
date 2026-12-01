@@ -160,7 +160,9 @@ def ratelimit_info():
                 info["limit"] = int(m.group(1))
             body = "\n".join(l for l in txt.splitlines() if not l.strip().startswith("#"))
             info["enforce"] = "symbol" not in body
-            for addr, rate in re.findall(r'"([^"@\s]+@[^"\s]+)"[^}]*?rate\s*=\s*"(\d+)\s*/\s*1h"', body, re.S):
+            # override: selector = "from:addr.lower.in('a@b')"; bucket = { ... rate = "N / 1h"; }
+            for addr, rate in re.findall(r"\.in\('([^']+)'\)\";\s*bucket\s*=\s*\{[^}]*?rate\s*=\s*\"(\d+)\s*/\s*1h\"",
+                                         body, re.S):
                 info["overrides"][addr.lower()] = int(rate)
         except OSError:
             pass

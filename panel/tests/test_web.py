@@ -215,3 +215,40 @@ def test_gagal_page_has_bulk_controls_for_admin_only():
     v = TestClient(web.app)
     login(v, "lihat1")
     assert 'name="pilih"' not in v.get("/gagal?dari=2020-01-01&sampai=2030-01-01").text
+
+
+def test_ratelimit_actions_call_wrapper():
+    c = TestClient(web.app)
+    tok = login(c, "admin1")
+    before = len(_calls())
+    for data in ({"aksi": "batas_set", "alamat": "cs@x.com", "batas": "500"},
+                 {"aksi": "batas_bebas", "alamat": "blast@x.com"},
+                 {"aksi": "batas_unset", "alamat": "cs@x.com"},
+                 {"aksi": "batas_default", "batas": "250"}):
+        r = c.post("/pengirim/aksi", data=dict(data, csrf=tok), follow_redirects=False)
+        assert r.headers["location"].startswith("/pengirim")
+    new = _calls()[before:]
+    for line in ("ratelimit set cs@x.com 500", "ratelimit exempt blast@x.com", "ratelimit unset cs@x.com",
+                 "ratelimit default 250"):
+        assert line in new, line
+
+
+def test_fail2ban_search_and_ban():
+    c = TestClient(web.app)
+    tok = login(c, "admin1")
+    assert c.get("/pengirim?ip=1.2.3").status_code == 200
+    before = len(_calls())
+    r = c.post("/pengirim/aksi", data={"aksi": "ban", "jail": "sshd", "ip": "203.0.113.9", "csrf": tok},
+               follow_redirects=False)
+    assert r.headers["location"].startswith("/pengirim?ip=203.0.113.9&msg=")
+    assert "f2b ban sshd 203.0.113.9" in _calls()[before:]
+    v = TestClient(web.app)
+    vt = login(v, "lihat1")
+    r = v.post("/pengirim/aksi", data={"aksi": "batas_default", "batas": "1", "csrf": vt}, follow_redirects=False)
+    assert "err=role" in r.headers["location"]
+
+
+def test_flash_redirect_keeps_anchor_last():
+    r = web.flash_redirect("/pengirim?ip=1.2.3.4#fail2ban", {"ok": True, "message": "ok"})
+    loc = r.headers["location"]
+    assert loc.startswith("/pengirim?ip=1.2.3.4&msg=ok&sig=") and loc.endswith("#fail2ban")

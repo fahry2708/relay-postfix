@@ -1,6 +1,7 @@
 """Panel relay: FastAPI + Jinja2 (server-rendered, tanpa JS eksternal)."""
 import csv
 import email.header
+from urllib.parse import quote
 import hashlib
 import hmac
 import io
@@ -170,8 +171,10 @@ def flash_redirect(url, res):
     from urllib.parse import urlencode
     key = "msg" if res.get("ok") else "err"
     text = str(res.get("message", ""))[:300]
+    url, _, frag = url.partition("#")          # parameter harus sebelum #anchor
     sep = "&" if "?" in url else "?"
-    return RedirectResponse(url + sep + urlencode({key: text, "sig": _flash_sig(key, text)}), status_code=303)
+    return RedirectResponse(url + sep + urlencode({key: text, "sig": _flash_sig(key, text)}) +
+                            ("#" + frag if frag else ""), status_code=303)
 
 
 @app.middleware("http")
@@ -604,7 +607,8 @@ def pengirim(request: Request):
     vol_rows = []
     for v in vol:
         lim = None if v["sender"] in rl["exempt"] else rl["overrides"].get(v["sender"], rl["limit"])
-        vol_rows.append({"sender": v["sender"], "h1": v["h1"], "h24": v["h24"], "limit": lim,
+        jenis = "bebas" if v["sender"] in rl["exempt"] else ("khusus" if v["sender"] in rl["overrides"] else "bawaan")
+        vol_rows.append({"sender": v["sender"], "h1": v["h1"], "h24": v["h24"], "limit": lim, "jenis": jenis,
                          "pct": (100.0 * v["h1"] / lim) if lim else None})
     multi = c.execute(
         "SELECT sender, COUNT(DISTINCT auth_ip) n, GROUP_CONCAT(DISTINCT auth_ip) ips, COUNT(*) msgs FROM messages "
@@ -627,7 +631,15 @@ def pengirim(request: Request):
             sysinfo._cache.pop("f2b", None)
         if "socket" in str(f2b.get("message", "")).lower():
             f2b = dict(f2b, message="fail2ban sedang restart atau tidak berjalan. Muat ulang halaman sebentar lagi.")
+    ipq = request.query_params.get("ip", "").strip()
+    f2b_view = {}
+    for jail, info in (f2b.get("jails") or {}).items():
+        banned = info.get("banned", [])
+        hits = [x for x in banned if ipq in x] if ipq else banned
+        f2b_view[jail] = {"total": info.get("total", 0), "count": len(banned), "shown": hits[:30],
+                          "matches": len(hits)}
     return render(request, "pengirim.html", s, rl=rl, vol_rows=vol_rows, multi=multi, rl_hits=rl_hits,
+                  ipq=ipq, f2b_view=f2b_view,
                   rl_marks=rl_marks, blocked=blocked, held=held, hold_map=sysinfo.read_map("sender_hold"),
                   access_map=sysinfo.read_map("sender_access"), f2b=f2b)
 
@@ -642,11 +654,26 @@ async def pengirim_aksi(request: Request):
         res = actions.run(["sender", "add", addr, act] + form.get("alasan", "").split()[:12])
     elif act == "hapus":
         res = actions.run(["sender", "del", addr])
-    elif act == "unban":
-        res = actions.run(["f2b", "unban", form.get("jail", ""), form.get("ip", "")])
-        addr = "%s %s" % (form.get("jail", ""), form.get("ip", ""))
+    elif act in ("unban", "ban"):
+        ip = form.get("ip", "").strip()
+        res = actions.run(["f2b", act, form.get("jail", ""), ip])
+        addr = "%s %s" % (form.get("jail", ""), ip)
         with sysinfo._lock:
             sysinfo._cache.pop("f2b", None)
+        actions.audit(conn(), s["username"], client_ip(request), "fail2ban_" + act, addr, res)
+        return flash_redirect("/pengirim?ip=%s#fail2ban" % quote(ip), res)
+    elif act in ("batas_set", "batas_unset", "batas_bebas", "batas_default"):
+        n = form.get("batas", "").strip()
+        cmd = {"batas_set": ["set", addr, n], "batas_unset": ["unset", addr],
+               "batas_bebas": ["exempt", addr], "batas_default": ["default", n]}[act]
+        res = actions.run(["ratelimit"] + cmd)
+        if act == "batas_default":
+            addr = "bawaan"
+        addr = "%s %s" % (addr, n) if n and act != "batas_unset" else addr
+        with sysinfo._lock:
+            sysinfo._cache.pop("ratelimit", None)
+        actions.audit(conn(), s["username"], client_ip(request), "ratelimit_" + cmd[0], addr, res)
+        return flash_redirect("/pengirim#batas", res)
     else:
         res = {"ok": False, "message": "aksi tidak dikenal"}
     actions.audit(conn(), s["username"], client_ip(request), "pengirim_" + act.lower(), addr, res)

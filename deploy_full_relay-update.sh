@@ -75,7 +75,33 @@ case "$RSPAMD_MODE" in observe|enforce|off) ;; *) echo "ERROR: RSPAMD_MODE harus
 if [ "$RSPAMD_MODE" != "off" ]; then
   ask RL_MODE       "Mode rate limit (observe/enforce)" "$([ "$RSPAMD_MODE" = enforce ] && echo enforce || echo observe)"
   case "$RL_MODE" in observe|enforce) ;; *) echo "ERROR: RL_MODE harus observe atau enforce." >&2; exit 1;; esac
-  ask RL_DEFAULT    "Batas email/jam per pengirim"   "300"
+  # Batas yang sudah ada di server (mis. diatur lewat Panel Relay) jadi nilai bawaan, supaya deploy ulang
+  # tidak menghapusnya. Override dengan env RL_DEFAULT / RL_OVERRIDES / RL_EXEMPT (isi "" untuk mengosongkan).
+  CUR_RL=$(python3 -I - 2>/dev/null <<'PY' || true
+import os, re
+d = "/etc/rspamd/local.d"
+try:
+    body = "\n".join(l for l in open(d + "/ratelimit.conf") if not l.strip().startswith("#"))
+except OSError:
+    raise SystemExit
+blocks = re.findall(r'(\w+)\s*=\s*\{\s*selector\s*=\s*"([^"]*)";\s*bucket\s*=\s*\{[^}]*?rate\s*=\s*"(\d+)\s*/\s*1h"', body)
+dflt = next((r for n, s, r in blocks if n == "sender_default"), "")
+ovr = " ".join("%s=%s" % (m.group(1), r) for n, s, r in blocks for m in [re.search(r"\.in\('([^']+)'\)", s)] if m)
+ex = ""
+try:
+    m = re.search(r"ratelimit_exempt\s*\{.*?from\s*=\s*\[([^\]]*)\]", open(d + "/settings.conf").read(), re.S)
+    ex = " ".join(re.findall(r'"([^"]+)"', m.group(1))) if m else ""
+except OSError:
+    pass
+print("%s|%s|%s" % (dflt, ovr, ex))
+PY
+)
+  if [ -n "$CUR_RL" ]; then
+    IFS='|' read -r CUR_RL_DEFAULT CUR_RL_OVR CUR_RL_EX <<< "$CUR_RL"
+    [ -z "${RL_OVERRIDES+x}" ] && [ -n "$CUR_RL_OVR" ] && RL_OVERRIDES="$CUR_RL_OVR" && echo ">> RL_OVERRIDES dari server: $RL_OVERRIDES"
+    [ -z "${RL_EXEMPT+x}" ] && [ -n "$CUR_RL_EX" ] && RL_EXEMPT="$CUR_RL_EX" && echo ">> RL_EXEMPT dari server: $RL_EXEMPT"
+  fi
+  ask RL_DEFAULT    "Batas email/jam per pengirim"   "${CUR_RL_DEFAULT:-300}"
   ask RSPAMD_REJECT "Skor reject (mode enforce)"     "15"
   ask_manual RL_OVERRIDES "Batas khusus per alamat, mis. 'cs@domain.tld=500' (kosongkan bila tidak ada)" optional
   ask_manual RL_EXEMPT "Pengirim tanpa batas kirim, mis. akun broadcast (pisah spasi, kosongkan bila tidak ada)" optional

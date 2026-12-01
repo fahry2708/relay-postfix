@@ -11,7 +11,8 @@ Keluaran selalu JSON: {"ok": bool, "message": str, ...}
   blocklist add DOMAIN...                       (/etc/postfix/recipient_blocklist)
   blocklist del DOMAIN...
   f2b status
-  f2b unban JAIL IP
+  f2b ban|unban JAIL IP
+  ratelimit show | set ADDR N | unset ADDR | exempt ADDR | default N   (rspamd ratelimit)
 """
 import fcntl
 import ipaddress
@@ -203,6 +204,118 @@ def cmd_blocklist(args):
     out(True, msg, added=added)
 
 
+RL_CONF = "/etc/rspamd/local.d/ratelimit.conf"
+RL_SETTINGS = "/etc/rspamd/local.d/settings.conf"
+RE_RL_BLOCK = re.compile(r'(\w+)\s*=\s*\{\s*selector\s*=\s*"([^"]*)";\s*bucket\s*=\s*\{[^}]*?rate\s*=\s*"(\d+)\s*/\s*1h"')
+
+
+def rl_read():
+    """Baca ratelimit.conf + settings.conf (format deploy_full_relay-update.sh)."""
+    txt = open(RL_CONF).read() if os.path.exists(RL_CONF) else ""
+    body = "\n".join(l for l in txt.splitlines() if not l.strip().startswith("#"))
+    default, overrides = 300, {}
+    for name, sel, rate in RE_RL_BLOCK.findall(body):
+        m = re.search(r"\.in\('([^']+)'\)", sel)
+        if name == "sender_default":
+            default = int(rate)
+        elif m:
+            overrides[m.group(1).lower()] = int(rate)
+    observe = bool(re.search(r"^\s*symbol\s*=", body, re.M))
+    stxt = open(RL_SETTINGS).read() if os.path.exists(RL_SETTINGS) else ""
+    m = re.search(r"ratelimit_exempt\s*\{.*?from\s*=\s*\[([^\]]*)\]", stxt, re.S)
+    exempt = [a.lower() for a in re.findall(r'"([^"]+)"', m.group(1))] if m else []
+    return default, overrides, observe, exempt, stxt
+
+
+def rl_write(default, overrides, observe, exempt, stxt):
+    mode = "observe" if observe else "enforce"
+    ovr_rates = ""
+    for a in sorted(overrides):
+        key = re.sub(r"[^a-z0-9]", "_", a)
+        ovr_rates += ('  sender_%s = {\n    selector = "from:addr.lower.in(\'%s\')";\n'
+                      '    bucket = { burst = %d; rate = "%d / 1h"; }\n  }\n') % (key, a, overrides[a], overrides[a])
+    sel = "from:addr.lower" + (".not_in(%s)" % ", ".join("'%s'" % a for a in sorted(overrides)) if overrides else "")
+    conf = ("# Rate limit mode %s. observe: hanya simbol RATELIMITED; enforce: kelebihan ditahan (4xx, upstream retry).\n"
+            "# Diubah lewat Panel Relay %s. Batas khusus per alamat ada di bawah sender_default.\n%s"
+            "rates {\n  sender_default = {\n    selector = \"%s\";\n"
+            "    bucket = { burst = %d; rate = \"%d / 1h\"; }\n  }\n%s}\n") % (
+        mode, time.strftime("%Y-%m-%d %H:%M"), 'symbol = "RATELIMITED";\n' if observe else "",
+        sel, default, default, ovr_rates)
+    ex_block = ""
+    if exempt:
+        ex_block = ("ratelimit_exempt {\n  priority = high;\n  from = [%s];\n  apply {\n"
+                    "    symbols_disabled = [\"RATELIMIT_CHECK\", \"RATELIMIT_UPDATE\"];\n  }\n}\n") % (
+            ", ".join('"%s"' % a for a in sorted(set(exempt))))
+    m = re.search(r"(?:^#[^\n]*\n)*ratelimit_exempt\s*\{(?:[^{}]|\{[^{}]*\})*\}\n?", stxt, re.M)
+    if m:
+        settings = stxt[:m.start()] + ("# Pengirim tanpa ratelimit (diatur lewat Panel Relay).\n" + ex_block
+                                       if ex_block else "") + stxt[m.end():]
+    else:
+        settings = stxt + ("\n# Pengirim tanpa ratelimit (diatur lewat Panel Relay).\n" + ex_block if ex_block else "")
+    backups = {}
+    for path, content in ((RL_CONF, conf), (RL_SETTINGS, settings)):
+        backups[path] = open(path).read() if os.path.exists(path) else None
+        if backups[path] != content:
+            with open(path + ".bak-panel", "w") as fh:
+                fh.write(backups[path] or "")
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".panel-")
+            with os.fdopen(fd, "w") as fh:
+                fh.write(content)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, path)
+    rc, msg = run(["rspamadm", "configtest"])
+    if rc:
+        for path, old in backups.items():
+            if old is None:
+                if os.path.exists(path):
+                    os.remove(path)
+            else:
+                with open(path, "w") as fh:
+                    fh.write(old)
+        out(False, "konfigurasi rspamd tidak valid, dikembalikan: " + msg[-300:])
+    rc, msg = run(["systemctl", "reload", "rspamd"])
+    if rc:
+        run(["systemctl", "restart", "rspamd"])
+
+
+def cmd_ratelimit(args):
+    """ratelimit show | set ADDR N | unset ADDR | exempt ADDR | default N"""
+    default, overrides, observe, exempt, stxt = rl_read()
+    if args == ["show"]:
+        out(True, "ok", default=default, overrides=overrides, exempt=exempt, observe=observe)
+
+    def num(v):
+        if not re.fullmatch(r"[0-9]{1,6}", v or "") or not 1 <= int(v) <= 100000:
+            out(False, "batas harus angka 1-100000 email/jam")
+        return int(v)
+
+    if len(args) == 2 and args[0] == "default":
+        default = num(args[1])
+        rl_write(default, overrides, observe, exempt, stxt)
+        out(True, "batas bawaan sekarang %d email/jam per pengirim" % default)
+    if len(args) < 2:
+        out(False, cmd_ratelimit.__doc__)
+    addr = valid_sender(args[1])
+    if not addr or "@" not in addr:
+        out(False, "alamat pengirim tidak valid (harus alamat lengkap)")
+    if args[0] == "set" and len(args) == 3:
+        overrides[addr] = num(args[2])
+        exempt = [a for a in exempt if a != addr]
+        msg = "%s: batas %d email/jam" % (addr, overrides[addr])
+    elif args[0] == "unset" and len(args) == 2:
+        overrides.pop(addr, None)
+        exempt = [a for a in exempt if a != addr]
+        msg = "%s kembali ke batas bawaan %d email/jam" % (addr, default)
+    elif args[0] == "exempt" and len(args) == 2:
+        overrides.pop(addr, None)
+        exempt = sorted(set(exempt) | {addr})
+        msg = "%s tanpa batas kirim" % addr
+    else:
+        out(False, cmd_ratelimit.__doc__)
+    rl_write(default, overrides, observe, exempt, stxt)
+    out(True, msg)
+
+
 def cmd_f2b(args):
     if args == ["status"]:
         rc, msg = run(["fail2ban-client", "status"])
@@ -227,7 +340,23 @@ def cmd_f2b(args):
             out(False, "IP tidak valid")
         rc, msg = run(["fail2ban-client", "set", args[1], "unbanip", ip])
         out(rc == 0, ("%s dibuka dari jail %s" % (ip, args[1])) if rc == 0 else msg[:300])
-    out(False, "gunakan: f2b status | f2b unban JAIL IP")
+    if len(args) == 3 and args[0] == "ban" and RE_JAIL.match(args[1]):
+        try:
+            ipobj = ipaddress.ip_address(args[2])
+        except ValueError:
+            out(False, "IP tidak valid")
+        if ipobj.is_private or ipobj.is_loopback or ipobj.is_reserved or ipobj.is_multicast:
+            out(False, "IP privat/loopback tidak boleh diblokir")
+        rc, mn = run(["postconf", "-h", "mynetworks"])
+        for net in re.split(r"[\s,]+", mn):
+            try:
+                if net and ipobj in ipaddress.ip_network(net.strip("[]").replace("]/", "/"), strict=False):
+                    out(False, "%s termasuk mynetworks (server upstream), tidak boleh diblokir" % ipobj)
+            except ValueError:
+                continue
+        rc, msg = run(["fail2ban-client", "set", args[1], "banip", str(ipobj)])
+        out(rc == 0, ("%s diblokir di jail %s" % (ipobj, args[1])) if rc == 0 else msg[:300])
+    out(False, "gunakan: f2b status | f2b ban JAIL IP | f2b unban JAIL IP")
 
 
 def main():
@@ -239,7 +368,7 @@ def main():
         fcntl.flock(lk, fcntl.LOCK_EX)
         cmd, args = sys.argv[1], sys.argv[2:]
         handler = {"queue": cmd_queue, "sender": cmd_sender, "blocklist": cmd_blocklist,
-                   "f2b": cmd_f2b}.get(cmd)
+                   "f2b": cmd_f2b, "ratelimit": cmd_ratelimit}.get(cmd)
         if not handler:
             out(False, "perintah tidak dikenal")
         try:
