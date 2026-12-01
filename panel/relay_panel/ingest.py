@@ -54,6 +54,8 @@ class Store:
         t = ev["type"]
         c = self.c
         if t == "rspamd":
+            if ev.get("qid") == "PANEL-UJI":     # uji skor dari panel, bukan email sungguhan
+                return
             c.execute("INSERT INTO rspamd(ts,qid,sender,ip,score,required,action,symbols,rcpts) "
                       "VALUES(?,?,?,?,?,?,?,?,?)",
                       (ev["ts"], ev["qid"], ev["sender"], ev["ip"], ev["score"], ev["required"],

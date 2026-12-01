@@ -252,3 +252,41 @@ def test_flash_redirect_keeps_anchor_last():
     r = web.flash_redirect("/pengirim?ip=1.2.3.4#fail2ban", {"ok": True, "message": "ok"})
     loc = r.headers["location"]
     assert loc.startswith("/pengirim?ip=1.2.3.4&msg=ok&sig=") and loc.endswith("#fail2ban")
+
+
+def test_theme_switch_and_single_rspamd_menu():
+    c = TestClient(web.app)
+    login(c, "admin1")
+    html = c.get("/").text
+    assert 'src="/static/theme.js"' in html and 'data-set-theme="dark"' in html
+    assert ">Rspamd UI<" not in html                      # menu sidebar Rspamd UI dihapus
+    assert 'href="/rspamd/"' in c.get("/rspamd").text      # tombol Buka Rspamd UI di halaman Rspamd
+    assert c.get("/static/theme.js").status_code == 200
+    assert 'data-set-theme="light"' in TestClient(web.app).get("/login").text
+
+
+def test_build_test_mail():
+    m = web.build_test_mail({"dari": "a@depa.id", "ke": "b@gmail.com", "subject": "Tagihan", "isi": "<b>hai</b>",
+                             "html": "1"})
+    assert b"Subject: Tagihan" in m and b"text/html" in m and b"From: a@depa.id" in m
+
+
+def test_rspamd_uji_renders_result(monkeypatch):
+    seen = {}
+
+    def fake(raw, mail_from="", rcpt=""):
+        seen.update(raw=raw, mail_from=mail_from, rcpt=rcpt)
+        return {"score": 7.5, "required": 15, "action": "no action", "subject": "",
+                "symbols": [{"name": "TEST_MAIL_ONLY", "score": 3.0, "desc": "uji", "options": ""},
+                            {"name": "MIME_GOOD", "score": -0.1, "desc": "", "options": ""}]}
+    monkeypatch.setattr(web, "rspamd_check", fake)
+    c = TestClient(web.app)
+    tok = login(c, "lihat1")                                 # viewer boleh menguji (tidak mengubah server)
+    r = c.post("/rspamd/uji", data={"csrf": tok, "mode": "cepat", "dari": "a@depa.id", "ke": "b@gmail.com",
+                                     "subject": "test", "isi": "test"})
+    assert r.status_code == 200 and "7.50" in r.text and "TEST_MAIL_ONLY" in r.text
+    assert seen["mail_from"] == "a@depa.id" and b"Subject: test" in seen["raw"]
+    r = c.post("/rspamd/uji", data={"csrf": tok, "mode": "mentah", "mentah": "Subject: x\n\nhalo"})
+    assert r.status_code == 200 and b"\r\n" in seen["raw"]
+    r = c.post("/rspamd/uji", data={"csrf": "salah", "mode": "cepat"}, follow_redirects=False)
+    assert "err=csrf" in r.headers["location"]

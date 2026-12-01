@@ -724,6 +724,85 @@ async def blocklist_aksi(request: Request):
 @app.get("/rspamd", response_class=HTMLResponse)
 def rspamd(request: Request):
     s = session(request)
+    return render(request, "rspamd.html", s, **rspamd_context(request))
+
+
+RSPAMD_CHECK_URL = "http://127.0.0.1:11333/checkv2"
+UJI_MAX = 5 * 1024 * 1024
+
+
+def build_test_mail(form):
+    """Email uji dari form 'tulis cepat' (From/To/Subject/isi) memakai pustaka email Python."""
+    from email.message import EmailMessage
+    from email.utils import formatdate, make_msgid
+    msg = EmailMessage()
+    sender = (form.get("dari") or "uji@example.com").strip()[:200]
+    msg["From"] = sender
+    msg["To"] = (form.get("ke") or "penerima@example.com").strip()[:200]
+    msg["Subject"] = (form.get("subject") or "").strip()[:500]
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=sender.rsplit("@", 1)[-1] if "@" in sender else "example.com")
+    body = (form.get("isi") or "")[:UJI_MAX]
+    if form.get("html") == "1":
+        msg.set_content("Versi teks: buka email ini di aplikasi yang mendukung HTML.")
+        msg.add_alternative(body, subtype="html")
+    else:
+        msg.set_content(body)
+    return msg.as_bytes()
+
+
+def rspamd_check(raw, mail_from="", rcpt=""):
+    """Kirim email ke rspamd lokal. Ratelimit dimatikan supaya uji tidak memakan kuota pengirim."""
+    import json as _json
+    import urllib.request
+    # IP 127.0.0.1 termasuk local_addrs rspamd, jadi diperlakukan sama seperti email keluar dari upstream.
+    headers = {"Queue-Id": "PANEL-UJI", "IP": "127.0.0.1",
+               "Settings": '{"symbols_disabled": ["RATELIMIT_CHECK", "RATELIMIT_UPDATE"]}'}
+    if mail_from:
+        headers["From"] = mail_from
+    if rcpt:
+        headers["Rcpt"] = rcpt
+    req = urllib.request.Request(RSPAMD_CHECK_URL, data=raw, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            res = _json.loads(r.read().decode("utf-8", "replace"))
+    except Exception as e:  # noqa: BLE001 - tampilkan apa pun yang salah ke admin
+        return {"error": "rspamd tidak bisa dihubungi: %s" % e}
+    syms = []
+    for name, v in (res.get("symbols") or {}).items():
+        syms.append({"name": name, "score": float(v.get("score", 0)), "desc": v.get("description", ""),
+                     "options": ", ".join(v.get("options", []))[:300]})
+    syms.sort(key=lambda x: (-x["score"], x["name"]))
+    return {"score": float(res.get("score", 0)), "required": res.get("required_score"),
+            "action": res.get("action", ""), "symbols": syms, "subject": res.get("subject", "")}
+
+
+@app.post("/rspamd/uji", response_class=HTMLResponse)
+async def rspamd_uji(request: Request):
+    s = session(request)
+    form = await form_checked(request, s, admin=False)
+    mode = form.get("mode", "cepat")
+    if mode == "mentah":
+        up = form.get("file")
+        raw = (await up.read(UJI_MAX + 1)) if up is not None and getattr(up, "filename", "") else \
+            (form.get("mentah") or "").encode("utf-8", "replace")
+        raw = raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    else:
+        raw = build_test_mail(form)
+    if not raw.strip() or len(raw) > UJI_MAX:
+        uji = {"error": "isi email kosong atau lebih dari 5 MB"}
+    else:
+        uji = rspamd_check(raw, form.get("dari", "").strip() if mode == "cepat" else "",
+                           form.get("ke", "").strip() if mode == "cepat" else "")
+    actions.audit(conn(), s["username"], client_ip(request), "rspamd_uji",
+                  "%s, %d byte" % (mode, len(raw)), {"ok": "error" not in uji,
+                                                     "message": uji.get("error") or "skor %.2f" % uji["score"]})
+    ctx = rspamd_context(request)
+    ctx.update(uji=uji, uji_form={k: form.get(k, "") for k in ("mode", "dari", "ke", "subject", "isi", "html", "mentah")})
+    return render(request, "rspamd.html", s, **ctx)
+
+
+def rspamd_context(request):
     c = conn()
     days = 7 if request.query_params.get("periode") == "7" else 1
     since = int(time.time()) - days * 86400
@@ -752,9 +831,8 @@ def rspamd(request: Request):
         for row in c.execute("SELECT id, qid, subject FROM messages WHERE qid IN (%s) ORDER BY id" %
                              ",".join("?" * len(qids)), qids):
             msgmap[row["qid"]] = row
-    return render(request, "rspamd.html", s, days=days, act=act, total=total, top=top, test=test,
-                  rejected=rejected, freq=freq.most_common(20), buckets=buckets, rl=sysinfo.ratelimit_info(),
-                  msgmap=msgmap)
+    return dict(days=days, act=act, total=total, top=top, test=test, rejected=rejected, freq=freq.most_common(20),
+                buckets=buckets, rl=sysinfo.ratelimit_info(), msgmap=msgmap, uji=None, uji_form={})
 
 
 # ---------- Riwayat aksi ----------

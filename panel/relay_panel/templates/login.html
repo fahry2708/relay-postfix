@@ -7,10 +7,12 @@
 <title>Masuk · Panel Relay</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/theme.js"></script>
 </head>
 <body class="login">
 {% include "_icons.html" %}
-{% from "_macros.html" import icon %}
+{% from "_macros.html" import icon, theme_switch %}
+{{ theme_switch() }}
 <form method="post" action="/login" class="card loginbox">
   <div class="brandrow"><span class="logo">{{ icon('send') }}</span>
     <div><h1>Panel Relay</h1><p>Masuk untuk memantau dan mengelola relay email</p></div></div>

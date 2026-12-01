@@ -30,8 +30,9 @@
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --sidebar-w: 256px;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
+/* Tema: otomatis ikut perangkat, atau dipaksa lewat <html data-theme="light|dark"> (tombol di topbar). */
+:root { color-scheme: light; }
+:root[data-theme="dark"] {
     --bg: #0b0e17; --surface: #121625; --surface-2: #161b2c; --border: #232a40; --border-strong: #2e3651;
     --text: #e8ebf4; --text-2: #b4bcd0; --muted: #7c869e;
     --accent: #818cf8; --accent-2: #6366f1; --accent-soft: #1e2140; --accent-text: #a5b0ff;
@@ -39,6 +40,18 @@
     --bad: #fb7185; --bad-soft: #341620; --info: #38bdf8; --info-soft: #0f2533; --neutral-soft: #1c2235;
     --sidebar: #090c15; --sidebar-2: #121728;
     --shadow-sm: none; --shadow: 0 1px 0 rgba(255, 255, 255, .02);
+    color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b0e17; --surface: #121625; --surface-2: #161b2c; --border: #232a40; --border-strong: #2e3651;
+    --text: #e8ebf4; --text-2: #b4bcd0; --muted: #7c869e;
+    --accent: #818cf8; --accent-2: #6366f1; --accent-soft: #1e2140; --accent-text: #a5b0ff;
+    --good: #34d399; --good-soft: #0f2a22; --warn: #fbbf24; --warn-soft: #2d2410;
+    --bad: #fb7185; --bad-soft: #341620; --info: #38bdf8; --info-soft: #0f2533; --neutral-soft: #1c2235;
+    --sidebar: #090c15; --sidebar-2: #121728;
+    --shadow-sm: none; --shadow: 0 1px 0 rgba(255, 255, 255, .02);
+    color-scheme: dark;
   }
 }
 
@@ -141,7 +154,8 @@ a.kpi:hover { transform: translateY(-2px); border-color: var(--border-strong); c
 .kpi.info .kpi-ic { background: var(--info-soft); color: var(--info); }
 .kpi.accent .kpi-ic { background: var(--accent-soft); color: var(--accent); }
 .kpi.violet .kpi-ic { background: #f3ecff; color: #7c3aed; }
-@media (prefers-color-scheme: dark) { .kpi.violet .kpi-ic { background: #241a3d; color: #c4b5fd; } }
+:root[data-theme="dark"] .kpi.violet .kpi-ic { background: #241a3d; color: #c4b5fd; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .kpi.violet .kpi-ic { background: #241a3d; color: #c4b5fd; } }
 .kpi.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .kpis.compact .kpi { padding: 12px 14px; }
 .kpis.compact .kpi-value { font-size: 21px; }
@@ -341,3 +355,29 @@ td form.inline + form.inline { display: inline-flex; gap: 6px; }
 .grid2, .grid3, .grid-main { align-items: start; }
 #volume .bar-track { min-width: 50px; }
 #volume td:last-child { padding-left: 4px; }
+
+/* tombol tema */
+.theme-switch { display: inline-flex; background: var(--neutral-soft); border-radius: 10px; padding: 3px; gap: 2px; }
+.theme-switch button { width: 32px; height: 30px; padding: 0; border: 0; box-shadow: none; background: none; color: var(--muted);
+  justify-content: center; border-radius: 8px; }
+.theme-switch button:hover { color: var(--text); border: 0; }
+.theme-switch button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+.theme-switch .ic { width: 16px; height: 16px; }
+.login .theme-switch { position: fixed; top: 16px; right: 16px; }
+/* uji skor email */
+.testmail textarea { min-height: 220px; }
+.sym-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--border); }
+.sym-row:last-child { border-bottom: 0; }
+.sym-row .desc { display: block; font-size: 12px; color: var(--muted); font-family: var(--font); }
+.score.big { font-size: 28px; padding: 6px 16px; border-radius: 12px; }
+.form-stack.wide { max-width: none; }
+label.check { flex-direction: row; align-items: center; gap: 8px; font-weight: 500; }
+details summary { cursor: pointer; color: var(--accent-text); font-weight: 600; font-size: 13px; }
+.uji-head { display: flex; align-items: center; gap: 16px; padding: 4px 0 8px; }
+.card-head h2 .ic { margin-right: 4px; }
+input[type=file] { height: auto; padding: 8px; }
+/* tombol utama mode gelap: warna lebih pekat supaya teks putih kontras */
+:root[data-theme="dark"] .btn.primary, :root[data-theme="dark"] button.primary { background: #5b54e8; border-color: #5b54e8; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .btn.primary, :root:not([data-theme="light"]) button.primary { background: #5b54e8; border-color: #5b54e8; }
+}

@@ -1,9 +1,62 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, empty %}
+{% from "_macros.html" import icon, empty, csrf %}
 {% block title %}Rspamd{% endblock %}
 {% block subtitle %}Filter spam keluar · email ditolak bila skor ≥ {{ rl.reject }}{% endblock %}
-{% block actions %}<div class="seg"><a href="?periode=1" class="{{ 'on' if days == 1 }}">24 jam</a><a href="?periode=7" class="{{ 'on' if days == 7 }}">7 hari</a></div>{% endblock %}
+{% block actions %}<div class="seg"><a href="/rspamd?periode=1" class="{{ 'on' if days == 1 }}">24 jam</a><a href="/rspamd?periode=7" class="{{ 'on' if days == 7 }}">7 hari</a></div>
+<a class="btn" href="/rspamd/" target="_blank" rel="noopener">{{ icon('external') }}Buka Rspamd UI</a>{% endblock %}
 {% block content %}
+<section class="card testmail" id="uji">
+  <div class="card-head"><h2>{{ icon('flask') }} Uji skor email</h2>
+    <span class="hint">Cek skor spam sebelum kirim massal. Tidak dikirim ke siapa pun, tidak memakai kuota ratelimit.</span></div>
+  <div class="grid2 flat">
+    <div>
+      <form method="post" action="/rspamd/uji#uji" class="form-stack wide">{{ csrf(s) }}<input type="hidden" name="mode" value="cepat">
+        <div class="toolbar">
+          <label class="grow">Dari<input name="dari" value="{{ uji_form.dari }}" placeholder="admin@depa.id"></label>
+          <label class="grow">Ke<input name="ke" value="{{ uji_form.ke }}" placeholder="penerima@gmail.com"></label>
+        </div>
+        <label>Subject<input name="subject" value="{{ uji_form.subject }}" placeholder="Subject email"></label>
+        <label>Isi email<textarea name="isi" rows="8" placeholder="Tulis atau tempel isi email di sini">{{ uji_form.isi }}</textarea></label>
+        <div class="toolbar">
+          <label class="check"><input type="checkbox" name="html" value="1" {{ 'checked' if uji_form.html == '1' }}> Isi berupa HTML</label>
+          <span class="spacer"></span>
+          <button class="primary">{{ icon('flask') }}Uji sekarang</button>
+        </div>
+      </form>
+      <details class="mt-lg" {{ 'open' if uji_form.mode == 'mentah' }}>
+        <summary>Punya file email lengkap (.eml / sumber email)? Uji email mentah</summary>
+        <form method="post" action="/rspamd/uji#uji" enctype="multipart/form-data" class="form-stack wide mt">{{ csrf(s) }}<input type="hidden" name="mode" value="mentah">
+          <label>Unggah file .eml<input type="file" name="file" accept=".eml,.txt,message/rfc822"></label>
+          <label>atau tempel sumber email (header + isi)<textarea name="mentah" rows="6" placeholder="From: ...&#10;To: ...&#10;Subject: ...&#10;&#10;isi email">{{ uji_form.mentah }}</textarea></label>
+          <div><button class="primary">{{ icon('flask') }}Uji email mentah</button></div>
+        </form>
+      </details>
+    </div>
+    <div>
+      {% if uji and uji.error %}<div class="toast bad">{{ icon('alert') }}<span>{{ uji.error }}</span></div>
+      {% elif uji %}
+        {% set rej = rl.reject if rl.reject not in ('?', 'null') else none %}
+        <div class="uji-head">
+          <span class="score big {{ 'bad' if rej and uji.score >= rej | float else ('warn' if uji.score >= 6) }}">{{ '%.2f' % uji.score }}</span>
+          <div><b>{% if rej and uji.score >= rej | float %}Akan DITOLAK relay{% elif uji.score >= 6 %}Lolos, tapi skor cukup tinggi{% else %}Aman, lolos filter{% endif %}</b>
+            <span class="cell-sub">batas tolak {{ rej or '–' }} · aksi rspamd: {{ uji.action }}</span></div>
+        </div>
+        <h3>Simbol yang kena</h3>
+        {% for x in uji.symbols if x.score != 0 %}
+          <div class="sym-row"><span class="mono">{{ x.name }}<span class="desc">{{ x.desc }}{% if x.options %} · {{ x.options }}{% endif %}</span></span>
+            <b class="num {{ 't-bad' if x.score > 2 else ('t-warn' if x.score > 0 else 't-good') }}">{{ '%+.2f' % x.score }}</b></div>
+        {% else %}<p class="muted small">Tidak ada simbol yang menambah atau mengurangi skor.</p>{% endfor %}
+        {% set zero = uji.symbols | selectattr('score', 'equalto', 0) | list %}
+        {% if zero %}<p class="small muted mt">Info (skor 0): {{ zero | map(attribute='name') | join(', ') }}</p>{% endif %}
+      {% else %}
+        {{ empty('Isi form di kiri lalu klik Uji sekarang. Hasil skor dan alasannya muncul di sini.', 'flask') }}
+        <div class="callout">Tips: subject/isi seperti <b>test</b>, banyak tautan pendek, huruf kapital semua, atau HTML tanpa versi teks
+          biasanya menaikkan skor.</div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
 <section class="kpis compact">
   <div class="kpi accent"><span class="kpi-ic">{{ icon('shield') }}</span><span class="kpi-body"><span class="kpi-label">Email diperiksa</span><b class="kpi-value">{{ total }}</b></span></div>
   {% for a in act %}

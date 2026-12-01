@@ -33,3 +33,11 @@
     {% if note %}<span class="kpi-note">{{ note }}</span>{% endif %}</span>
 </a>
 {%- endmacro %}
+
+{% macro theme_switch() -%}
+<div class="theme-switch" role="group" aria-label="Tema tampilan">
+  <button type="button" data-set-theme="auto" title="Otomatis (ikut perangkat)" aria-label="Tema otomatis">{{ icon('monitor') }}</button>
+  <button type="button" data-set-theme="light" title="Terang" aria-label="Tema terang">{{ icon('sun') }}</button>
+  <button type="button" data-set-theme="dark" title="Gelap" aria-label="Tema gelap">{{ icon('moon') }}</button>
+</div>
+{%- endmacro %}

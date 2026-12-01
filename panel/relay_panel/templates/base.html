@@ -7,11 +7,12 @@
 <title>{% block title %}Panel Relay{% endblock %} · Panel Relay</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/theme.js"></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
 {% include "_icons.html" %}
-{% from "_macros.html" import icon %}
+{% from "_macros.html" import icon, theme_switch %}
 <div class="shell">
   <aside class="sidebar" id="sidebar">
     <a class="brand" href="/">
@@ -34,7 +35,6 @@
       {% endfor %}
       <div class="nav-group">Tautan</div>
       <a href="/grafana/" target="_blank" rel="noopener">{{ icon('chart') }}<span>Grafana</span>{{ icon('external', 'ext') }}</a>
-      <a href="/rspamd/" target="_blank" rel="noopener">{{ icon('shield') }}<span>Rspamd UI</span>{{ icon('external', 'ext') }}</a>
     </nav>
     <div class="usercard">
       <span class="avatar">{{ s.username[:1] | upper }}</span>
@@ -54,7 +54,7 @@
         <h1>{% block heading %}{{ self.title() }}{% endblock %}</h1>
         <p class="subtitle">{% block subtitle %}{% endblock %}</p>
       </div>
-      <div class="top-actions">{% block actions %}{% endblock %}</div>
+      <div class="top-actions">{% block actions %}{% endblock %}{{ theme_switch() }}</div>
       <form class="quicksearch" method="get" action="/log" role="search">
         {{ icon('search') }}<input name="q" placeholder="Cari email, queue ID, IP…" aria-label="Cari email">
       </form>

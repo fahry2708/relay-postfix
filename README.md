@@ -239,9 +239,11 @@ sudo bash panel/install_panel.sh
 | Log Email | Cari alamat, queue ID, subject, message-id, IP login; detail per email (riwayat kirim, skor + simbol rspamd, baris `mail.log` asli) |
 | Pengirim & Blokir | Akun di `sender_hold` (HOLD/REJECT, admin bisa tambah/hapus), volume per pengirim vs ratelimit, **atur batas kirim** (bawaan, per alamat, tanpa batas; ditulis ke `ratelimit.conf`/`settings.conf` lalu `rspamadm configtest` + reload), akun login dari banyak IP, kena ratelimit, **fail2ban: cari IP, blokir manual, buka blokir** (IP privat/mynetworks tidak bisa diblokir) |
 | Blocklist Domain | Isi `recipient_blocklist` (domain `5.1.2` dan alamat `5.1.1`), kandidat dari bounce 7 hari + cek DNS, tambah/hapus |
-| Rspamd | Sebaran skor, simbol teratas, email ditolak, skor tertinggi, `TEST_MAIL_ONLY` |
+| Rspamd | **Uji skor email** (tulis cepat atau unggah `.eml`, tanpa kirim dan tanpa memakai kuota ratelimit), sebaran skor, simbol teratas, email ditolak, skor tertinggi, `TEST_MAIL_ONLY`, tombol ke Rspamd UI |
 | Riwayat | Semua aksi di panel (siapa, kapan, hasil), log hapus otomatis, alert lokal |
 | Pengguna | Admin: tambah user `admin`/`viewer`, reset password, nonaktifkan. Semua: ganti password sendiri |
+
+**Tema:** tombol Otomatis/Terang/Gelap di pojok kanan atas (disimpan per browser).
 
 **Peran:** `admin` = semua aksi; `viewer` = hanya melihat dan unduh CSV (cocok untuk tim aplikasi).
 Dari shell: `relay-panel-user add NAMA viewer`, `relay-panel-user passwd NAMA`, `relay-panel-user list`.
