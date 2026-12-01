@@ -397,6 +397,14 @@ EOF
     rm -f $RD/settings.conf
   fi
 
+  # Aturan Lua kustom (mis. TEST_MAIL_ONLY) dari repo: rspamd/rspamd.local.lua
+  LUA_SRC="$(cd "$(dirname "$0")" && pwd)/rspamd/rspamd.local.lua"
+  if [ -f "$LUA_SRC" ]; then
+    install -m 644 "$LUA_SRC" /etc/rspamd/rspamd.local.lua
+  else
+    echo ">> rspamd/rspamd.local.lua tidak ditemukan di samping script, aturan kustom dilewati."
+  fi
+
   rspamadm configtest 2>&1 | grep -vE 'hyperscan|SSSE3' || true
   rspamadm configtest >/dev/null 2>&1 || { echo "ERROR: konfigurasi rspamd tidak valid." >&2; exit 1; }
   systemctl enable rspamd redis-server >/dev/null 2>&1 || true

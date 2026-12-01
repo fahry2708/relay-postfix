@@ -138,6 +138,18 @@ lewat (`milter_default_action = accept`).
 | `RL_EXEMPT`     | **diisi manual** | Pengirim tanpa batas kirim (mis. akun broadcast), pisah spasi. Untuk Telegram, isi juga `ALERT_SENDER_EXCLUDE` di `/etc/relay-alert.conf` |
 | `RSPAMD_REJECT` | `15`      | Ambang skor reject pada mode `enforce` |
 
+### Aturan kustom (`rspamd/rspamd.local.lua`)
+
+Dipasang ke `/etc/rspamd/rspamd.local.lua` saat deploy (menimpa file di server; ubah di repo).
+
+| Simbol | Skor | Kena bila |
+|---|---|---|
+| `TEST_MAIL_ONLY` | `+3.0` | Subject persis `test` atau `test kirim email` **dan** isi kosong atau hanya `test`, tanpa lampiran. Huruf besar/kecil dan spasi diabaikan; `test 123` atau isi lain tidak kena. |
+
+Ubah daftar subject/isi di `TEST_SUBJECTS` / `TEST_BODIES`, lalu deploy ulang atau salin manual dan
+`rspamadm configtest && systemctl reload rspamd`. Uji:
+`curl -s -H "From: a@b" -H "IP: 10.0.0.5" --data-binary @mail.eml http://127.0.0.1:11333/checkv2 | grep TEST_MAIL_ONLY`.
+
 Alur yang disarankan: jalankan `observe` beberapa hari, lihat skor email asli di web UI,
 lalu deploy ulang dengan `RSPAMD_MODE=enforce`.
 
