@@ -215,6 +215,10 @@ melihat IP upstream. Pertahanannya:
   dan penolakan spam/policy, karena alamatnya masih hidup. Alamat yang belakangan berhasil
   terkirim otomatis keluar dari daftar.
 - Jalankan manual: `/usr/local/bin/relay-deadlist.sh` (sekitar 1-2 menit).
+- Email "kotak masuk penuh" yang dihapus `relay-fullbox-purge.sh` setelah 6 jam tidak tercatat
+  sebagai expired, jadi alamatnya hanya masuk daftar ini bila sebelumnya pernah bounce `mailbox_penuh`.
+  Lihat [Hapus deferred kotak masuk penuh](#hapus-deferred-kotak-masuk-penuh); yang dihapus ada di
+  `/var/log/relay-fullbox-purge.log`.
 
 ## Monitoring (Grafana)
 
