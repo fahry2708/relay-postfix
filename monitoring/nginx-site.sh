@@ -14,6 +14,10 @@ D=${PUBLIC_DOMAIN:?PUBLIC_DOMAIN wajib diisi}
 RSPAMD_UI_PUBLIC=${RSPAMD_UI_PUBLIC:-0}
 if [ -z "${PANEL:-}" ]; then [ -d /opt/relay-panel ] && PANEL=1 || PANEL=0; fi
 PANEL_PORT=${PANEL_PORT:-8088}
+# PANEL_SSO=1 (default bila PANEL=1): login panel juga berlaku untuk Grafana dan Rspamd UI (nginx auth_request).
+PANEL_SSO=${PANEL_SSO:-1}
+[ "$PANEL" = "1" ] || PANEL_SSO=0
+SSO_CONF=/etc/nginx/conf.d/relay-panel-sso.conf
 [ -f "/etc/letsencrypt/live/$D/fullchain.pem" ] || {
   echo "ERROR: sertifikat untuk $D tidak ada. Buat dulu: certbot certonly --nginx -d $D" >&2; exit 1; }
 
@@ -33,7 +37,47 @@ limit_req_status 429;
 map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 EOF
 
-if [ "$RSPAMD_UI_PUBLIC" = "1" ]; then
+# SSO panel: peran panel -> peran Grafana dan password rspamd (file root 600, dibaca master nginx).
+if [ "$PANEL_SSO" = "1" ]; then
+  rd() { [ -s "$1" ] && tr -d '\r\n' < "$1" | grep -E '^[A-Za-z0-9._~+/=-]{8,128}$' || true; }
+  RS_VIEW=$(rd /root/.rspamd_ui_password)
+  RS_ADMIN=$(rd /root/.rspamd_ui_enable_password)
+  RS_ADMIN=${RS_ADMIN:-$RS_VIEW}
+  [ -f "$SSO_CONF" ] && cp -a "$SSO_CONF" "$SSO_CONF.bak-$TS"
+  ( umask 077; cat > "$SSO_CONF" <<EOF
+# Dibuat monitoring/nginx-site.sh: peran panel (auth_request /_panel_auth) -> Grafana & rspamd.
+map \$panel_role \$panel_grafana_role { admin Admin; default Viewer; }
+map \$panel_role \$panel_rspamd_pw { admin "$RS_ADMIN"; viewer "$RS_VIEW"; default ""; }
+EOF
+  )
+  chmod 600 "$SSO_CONF"
+else
+  rm -f "$SSO_CONF"
+fi
+
+# Potongan bersama untuk SSO panel
+PROXY_HDR='        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;'
+SSO_AUTH='        auth_request /_panel_auth;
+        auth_request_set $panel_user $upstream_http_x_panel_user;
+        auth_request_set $panel_role $upstream_http_x_panel_role;'
+
+if [ "$RSPAMD_UI_PUBLIC" = "1" ] && [ "$PANEL_SSO" = "1" ]; then
+  RSPAMD_BLOCK='    # Web UI rspamd: login lewat panel (SSO). Password rspamd disisipkan nginx sesuai peran panel
+    # (map di '"$SSO_CONF"', root 600); browser tidak pernah melihat password-nya.
+    location = /rspamd { return 301 /rspamd/; }
+    location /rspamd/ {
+'"$SSO_AUTH"'
+        error_page 401 = @login_rspamd;
+        proxy_pass http://127.0.0.1:11334/;
+'"$PROXY_HDR"'
+        proxy_set_header Password          $panel_rspamd_pw;
+        client_max_body_size 20m;
+    }
+    location @login_rspamd { return 302 /login?next=/rspamd/; }'
+elif [ "$RSPAMD_UI_PUBLIC" = "1" ]; then
   RSPAMD_BLOCK='    # Web UI rspamd (password wajib). Gagal login berulang -> fail2ban jail rspamd-ui.
     location = /rspamd { return 301 /rspamd/; }
     location /rspamd/ {
@@ -48,25 +92,61 @@ else
 fi
 
 if [ "$PANEL" = "1" ]; then
-  APP_BLOCK='    # Grafana di /grafana/ (root_url + serve_from_sub_path di grafana.ini)
+  if [ "$PANEL_SSO" = "1" ]; then
+    GRAFANA_BLOCK='    # Grafana di /grafana/, login lewat panel (SSO, [auth.proxy] di grafana.ini).
+    # X-WEBAUTH-* selalu ditimpa nginx sehingga tidak bisa dipalsukan dari browser.
+    location = /_panel_auth {
+        internal;
+        proxy_pass http://127.0.0.1:'"$PANEL_PORT"'/auth/sso;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host $host;
+    }
+    location = /grafana { return 301 /grafana/; }
+    location /grafana/api/live/ {
+'"$SSO_AUTH"'
+        error_page 401 = @login_grafana;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade           $http_upgrade;
+        proxy_set_header Connection        $connection_upgrade;
+'"$PROXY_HDR"'
+        proxy_set_header X-WEBAUTH-USER    $panel_user;
+        proxy_set_header X-WEBAUTH-ROLE    $panel_grafana_role;
+        proxy_pass http://127.0.0.1:3000;
+    }
+    location /grafana/ {
+'"$SSO_AUTH"'
+        error_page 401 = @login_grafana;
+'"$PROXY_HDR"'
+        proxy_set_header X-WEBAUTH-USER    $panel_user;
+        proxy_set_header X-WEBAUTH-ROLE    $panel_grafana_role;
+        proxy_pass http://127.0.0.1:3000;
+    }
+    location @login_grafana { return 302 /login?next=/grafana/; }'
+  else
+    GRAFANA_BLOCK='    # Grafana di /grafana/ (root_url + serve_from_sub_path di grafana.ini)
     location = /grafana { return 301 /grafana/; }
     location = /grafana/login {
         limit_req zone=grafana_login burst=5 nodelay;
+'"$PROXY_HDR"'
+        proxy_set_header X-WEBAUTH-USER    "";
         proxy_pass http://127.0.0.1:3000;
     }
     location /grafana/api/live/ {
         proxy_http_version 1.1;
         proxy_set_header Upgrade           $http_upgrade;
         proxy_set_header Connection        $connection_upgrade;
-        proxy_set_header Host              $host;
-        proxy_set_header X-Real-IP         $remote_addr;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+'"$PROXY_HDR"'
+        proxy_set_header X-WEBAUTH-USER    "";
         proxy_pass http://127.0.0.1:3000;
     }
     location /grafana/ {
+'"$PROXY_HDR"'
+        proxy_set_header X-WEBAUTH-USER    "";
         proxy_pass http://127.0.0.1:3000;
-    }
+    }'
+  fi
+  APP_BLOCK="$GRAFANA_BLOCK"'
     # Panel Relay (halaman utama)
     location = /login {
         limit_req zone=panel_login burst=5 nodelay;
@@ -172,9 +252,9 @@ GINI=/etc/grafana/grafana.ini
 if [ -f "$GINI" ]; then
   if [ "$PANEL" = "1" ]; then WANT="https://$D/grafana/"; SUB=true; else WANT="https://$D/"; SUB=false; fi
   GBEFORE=$(md5sum < "$GINI")
-  python3 -I - "$GINI" "$WANT" "$SUB" <<'PY'
+  python3 -I - "$GINI" "$WANT" "$SUB" "$PANEL_SSO" "https://$D/" <<'PY'
 import re, sys
-p, url, sub = sys.argv[1:4]
+p, url, sub, sso, home = sys.argv[1:6]
 s = open(p).read()
 m = re.search(r"^\[server\][ \t]*\n(.*?)(?=^\[|\Z)", s, re.S | re.M)
 body = m.group(1) if m else ""
@@ -184,6 +264,30 @@ s = s[:m.start(1)] + nb + s[m.end(1):] if m else s.rstrip("\n") + "\n\n[server]\
 # Basic auth di /api/* melewati limit_req halaman login -> matikan (login lewat form saja).
 if not re.search(r"^\[auth\.basic\]", s, re.M):
     s = s.rstrip("\n") + "\n\n[auth.basic]\nenabled = false\n"
+
+
+def set_section(s, name, kv):
+    """Set key=value di [name]; key lain di section itu dipertahankan."""
+    m = re.search(r"^\[%s\][ \t]*\n(.*?)(?=^\[|\Z)" % re.escape(name), s, re.S | re.M)
+    body = m.group(1) if m else ""
+    for k in kv:
+        body = re.sub(r"^%s\s*=.*(\n|\Z)" % re.escape(k), "", body, flags=re.M)
+    body = body.rstrip("\n")
+    body = (body + "\n" if body else "") + "".join("%s = %s\n" % (k, v) for k, v in kv.items()) + "\n"
+    if m:
+        return s[:m.start(1)] + body + s[m.end(1):]
+    return s.rstrip("\n") + "\n\n[%s]\n" % name + body
+
+
+# SSO panel: Grafana percaya header X-WEBAUTH-USER/ROLE dari nginx (hanya dari 127.0.0.1).
+if sso == "1":
+    s = set_section(s, "auth.proxy", {"enabled": "true", "header_name": "X-WEBAUTH-USER",
+                                      "header_property": "username", "auto_sign_up": "true",
+                                      "whitelist": "127.0.0.1", "headers": "Role:X-WEBAUTH-ROLE",
+                                      "enable_login_token": "false", "sync_ttl": "15"})
+    s = set_section(s, "auth", {"signout_redirect_url": home})
+else:
+    s = set_section(s, "auth.proxy", {"enabled": "false"})
 open(p, "w").write(s)
 PY
   if [ "$(md5sum < "$GINI")" != "$GBEFORE" ]; then

@@ -245,6 +245,20 @@ sudo bash panel/install_panel.sh
 
 **Tema:** tombol Otomatis/Terang/Gelap di pojok kanan atas (disimpan per browser).
 
+**Satu login (SSO) untuk Grafana dan Rspamd UI:** `/grafana/` dan `/rspamd/` dilindungi nginx `auth_request`
+ke panel (`/auth/sso`). Tanpa login panel diarahkan ke `/login?next=...`; setelah login langsung masuk.
+
+| Peran panel | Grafana (`[auth.proxy]`) | Rspamd UI |
+|---|---|---|
+| admin | Admin | `enable_password` (bisa ubah setelan) |
+| viewer | Viewer | `password` (lihat saja) |
+
+Password rspamd disisipkan nginx dari `/etc/nginx/conf.d/relay-panel-sso.conf` (root 600, dibuat
+`monitoring/nginx-site.sh` dari `/root/.rspamd_ui_password` dan `/root/.rspamd_ui_enable_password`),
+tidak pernah dikirim ke browser. Header `X-WEBAUTH-*` dari klien selalu ditimpa nginx. Matikan SSO:
+`PANEL_SSO=0 PUBLIC_DOMAIN=... bash monitoring/nginx-site.sh` (Grafana/rspamd kembali pakai login sendiri).
+Catatan: Grafana di `127.0.0.1:3000` mempercayai header `X-WEBAUTH-USER` dari proses lokal; jangan beri akses shell ke pihak lain.
+
 **Peran:** `admin` = semua aksi; `viewer` = hanya melihat dan unduh CSV (cocok untuk tim aplikasi).
 Dari shell: `relay-panel-user add NAMA viewer`, `relay-panel-user passwd NAMA`, `relay-panel-user list`.
 

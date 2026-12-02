@@ -19,6 +19,7 @@
   {% if err %}<div class="toast bad">{{ icon('alert') }}<span>{{ err }}</span></div>{% endif %}
   <label>Username<input name="username" autocomplete="username" required autofocus></label>
   <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+  {% if next %}<input type="hidden" name="next" value="{{ next }}"><p class="small muted">Setelah masuk, Anda diarahkan ke <b>{{ next }}</b></p>{% endif %}
   <button class="primary">Masuk</button>
 </form>
 </body>

@@ -193,10 +193,31 @@ LOGIN_ERR = {"gagal": "Username atau password salah.",
              "kunci": "Terlalu banyak percobaan gagal, coba lagi 15 menit lagi."}
 
 
+def safe_next(v):
+    """Tujuan setelah login: hanya path lokal (cegah open redirect)."""
+    v = (v or "").strip()
+    if not v.startswith("/") or v.startswith("//") or "\\" in v or len(v) > 300 or any(ord(ch) < 33 for ch in v):
+        return "/"
+    return v
+
+
 @app.get("/login", response_class=HTMLResponse)
 def login_page(request: Request):
+    nxt = safe_next(request.query_params.get("next"))
+    if auth.get_session(conn(), request.cookies.get(COOKIE)):
+        return RedirectResponse(nxt, 303)                 # sudah login (mis. datang dari /grafana/)
     return templates.TemplateResponse(request, "login.html",
-                                      {"err": LOGIN_ERR.get(request.query_params.get("err", ""), "")})
+                                      {"err": LOGIN_ERR.get(request.query_params.get("err", ""), ""),
+                                       "next": nxt if nxt != "/" else ""})
+
+
+@app.get("/auth/sso")
+def auth_sso(request: Request):
+    """Dipanggil nginx (auth_request) sebelum meneruskan ke Grafana / Rspamd UI."""
+    s = auth.get_session(conn(), request.cookies.get(COOKIE))
+    if not s:
+        return Response(status_code=401)
+    return Response(status_code=204, headers={"X-Panel-User": s["username"], "X-Panel-Role": s["role"]})
 
 
 @app.post("/login")
@@ -205,16 +226,17 @@ async def login(request: Request):
     ip = client_ip(request)
     c = conn()
     uname = form.get("username", "").strip().lower()[:64]
+    nxt = safe_next(form.get("next"))
     if auth.too_many_fails(c, ip, uname):
-        return RedirectResponse("/login?err=kunci", 303)
+        return RedirectResponse("/login?err=kunci" + ("&next=" + quote(nxt) if nxt != "/" else ""), 303)
     user = auth.check_login(c, uname, form.get("password", "")[:200])
     if not user:
         auth.record_fail(c, ip, uname)
         actions.audit(c, uname, ip, "login", "", {"ok": False, "message": "gagal"})
-        return RedirectResponse("/login?err=gagal", 303)
+        return RedirectResponse("/login?err=gagal" + ("&next=" + quote(nxt) if nxt != "/" else ""), 303)
     token = auth.create_session(c, user["id"], ip)
     actions.audit(c, user["username"], ip, "login", "", {"ok": True, "message": "berhasil"})
-    resp = RedirectResponse("/", 303)
+    resp = RedirectResponse(nxt, 303)
     resp.set_cookie(COOKIE, token, httponly=True, secure=config.SECURE_COOKIE, samesite="strict",
                     max_age=config.SESSION_HOURS * 3600, path="/")
     return resp

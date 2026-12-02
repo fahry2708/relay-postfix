@@ -290,3 +290,33 @@ def test_rspamd_uji_renders_result(monkeypatch):
     assert r.status_code == 200 and b"\r\n" in seen["raw"]
     r = c.post("/rspamd/uji", data={"csrf": "salah", "mode": "cepat"}, follow_redirects=False)
     assert "err=csrf" in r.headers["location"]
+
+
+def test_sso_endpoint_for_nginx():
+    c = TestClient(web.app)
+    assert c.get("/auth/sso").status_code == 401
+    login(c, "admin1")
+    r = c.get("/auth/sso")
+    assert r.status_code == 204 and r.headers["x-panel-user"] == "admin1" and r.headers["x-panel-role"] == "admin"
+    v = TestClient(web.app)
+    login(v, "lihat1")
+    assert v.get("/auth/sso").headers["x-panel-role"] == "viewer"
+
+
+def test_login_next_redirect_and_open_redirect_blocked():
+    assert web.safe_next("/grafana/") == "/grafana/"
+    for bad in ["https://evil.com", "//evil.com", "/\\\\evil.com", "javascript:alert(1)", "/a\nb", ""]:
+        assert web.safe_next(bad) == "/", bad
+    c = TestClient(web.app)
+    assert 'name="next" value="/rspamd/"' in c.get("/login?next=/rspamd/").text
+    r = c.post("/login", data={"username": "admin1", "password": "rahasia-panjang-1", "next": "/grafana/"},
+               follow_redirects=False)
+    assert r.headers["location"] == "/grafana/"
+    r = c.get("/login?next=/rspamd/", follow_redirects=False)          # sudah login -> langsung lanjut
+    assert r.status_code == 303 and r.headers["location"] == "/rspamd/"
+    c2 = TestClient(web.app)
+    r = c2.post("/login", data={"username": "admin1", "password": "salah", "next": "/grafana/"}, follow_redirects=False)
+    assert r.headers["location"] == "/login?err=gagal&next=/grafana/"
+    r = c2.post("/login", data={"username": "admin1", "password": "rahasia-panjang-1", "next": "https://evil.com"},
+                follow_redirects=False)
+    assert r.headers["location"] == "/"
