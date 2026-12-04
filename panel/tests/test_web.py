@@ -320,3 +320,15 @@ def test_login_next_redirect_and_open_redirect_blocked():
     r = c2.post("/login", data={"username": "admin1", "password": "rahasia-panjang-1", "next": "https://evil.com"},
                 follow_redirects=False)
     assert r.headers["location"] == "/"
+
+
+def test_ditolak_page_and_csv_and_pengirim_card():
+    c = TestClient(web.app)
+    login(c, "lihat1")                                     # viewer boleh melihat dan unduh
+    html = c.get("/ditolak?dari=2026-11-01&sampai=2026-12-31").text
+    assert "u@mati.tld" in html and "Tujuan diblokir" in html
+    assert "u@mati.tld" in c.get("/ditolak?dari=2026-11-01&sampai=2026-12-31&jenis=blocklist&q=mati.tld").text
+    assert "u@mati.tld" not in c.get("/ditolak?dari=2026-11-01&sampai=2026-12-31&jenis=rspamd").text
+    r = c.get("/ditolak.csv?dari=2026-11-01&sampai=2026-12-31")
+    assert r.status_code == 200 and r.text.startswith("waktu,jenis,pengirim") and "u@mati.tld" in r.text
+    assert 'href="/ditolak"' in c.get("/").text            # menu sidebar

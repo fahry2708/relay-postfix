@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, pager, empty %}
+{% block title %}Ditolak Relay{% endblock %}
+{% block subtitle %}Email yang ditolak atau ditahan relay sebelum dikirim · {{ f.dari }} s.d. {{ f.sampai }}{% endblock %}
+{% block actions %}<a class="btn primary" href="/ditolak.csv?{{ qs }}">{{ icon('download') }}Unduh CSV</a>{% endblock %}
+{% block content %}
+<form class="card filters" method="get">
+  <div class="toolbar">
+    <label>Dari<input type="date" name="dari" value="{{ f.dari }}"></label>
+    <label>Sampai<input type="date" name="sampai" value="{{ f.sampai }}"></label>
+    <label>Jenis<select name="jenis"><option value="">Semua jenis</option>
+      {% for k, l in KIND_LABEL.items() %}<option value="{{ k }}" {{ 'selected' if f.jenis == k }}>{{ l }}</option>{% endfor %}</select></label>
+    <label>Pengirim<input name="pengirim" value="{{ f.pengirim }}" placeholder="admin@depa.id"></label>
+    <label class="grow">Penerima / domain / IP klien<input name="q" value="{{ f.q }}" placeholder="contoh: imgfx.art"></label>
+    <button class="primary">{{ icon('filter') }}Terapkan</button>
+    {% if qs %}<a class="btn ghost" href="/ditolak">Reset</a>{% endif %}
+  </div>
+</form>
+
+<div class="grid3">
+  <section class="card"><div class="card-head"><h2>Per jenis</h2></div>
+    {% if by_kind %}<ul class="list">{% for r in by_kind %}<li><a href="{{ query_with(qs, jenis=r.kind) }}">{{ KIND_LABEL.get(r.kind, r.kind) }}</a><b>{{ r.n }}</b></li>{% endfor %}</ul>
+    {% else %}{{ empty('Tidak ada.', 'check-circle') }}{% endif %}</section>
+  <section class="card"><div class="card-head"><h2>Pengirim teratas</h2></div>
+    {% if by_snd %}<ul class="list">{% for r in by_snd %}<li><a href="{{ query_with(qs, pengirim=r.sender) }}">{{ r.sender or '(kosong)' }}</a><b>{{ r.n }}</b></li>{% endfor %}</ul>
+    {% else %}{{ empty('Tidak ada.', 'check-circle') }}{% endif %}</section>
+  <section class="card"><div class="card-head"><h2>Domain tujuan teratas</h2></div>
+    {% if by_dom %}<ul class="list">{% for r in by_dom %}<li><a href="{{ query_with(qs, q=r.dom) }}">{{ r.dom }}</a><b>{{ r.n }}</b></li>{% endfor %}</ul>
+    {% else %}{{ empty('Tidak ada.', 'check-circle') }}{% endif %}</section>
+</div>
+
+<section class="card flush">
+  <div class="card-head"><h2>{{ '{:,}'.format(total).replace(',', '.') }} email</h2>
+    <span class="hint">Ditolak sebelum masuk antrian, jadi tidak terkirim dan tidak muncul di Log Email</span></div>
+  {% if rows %}
+  <div class="table-wrap"><table class="rows">
+    <thead><tr><th>Waktu</th><th>Jenis</th><th>Pengirim</th><th>Penerima</th><th>Alasan</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td class="nowrap">{% if r.msg_id %}<a href="/log/{{ r.msg_id }}">{{ r.ts | ts }}</a>{% else %}{{ r.ts | ts }}{% endif %}</td>
+        <td><span class="pill {{ 'bad' if r.kind in ('rspamd', 'pengirim_diblokir', 'header_check', 'rbl') else ('accent' if r.kind == 'blocklist' else 'warn') }}">{{ KIND_LABEL.get(r.kind, r.kind) }}</span></td>
+        <td><span class="cell-main">{{ r.sender or '–' }}</span>{% if r.client_ip %}<span class="cell-sub mono">{{ r.client_ip }}</span>{% endif %}</td>
+        <td class="mono">{{ r.rcpt or '–' }}</td>
+        <td class="reason" title="{{ r.reason }}">{% if r.code %}<span class="mono muted">{{ r.code }}</span> {% endif %}{{ r.reason | truncate(140) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {{ pager(page, pages, qs) }}
+  {% else %}{{ empty('Tidak ada email yang ditolak relay untuk filter ini.', 'check-circle') }}{% endif %}
+</section>
+<div class="callout"><b>Tujuan diblokir</b> = domain/alamat ada di <a href="/blocklist">Blocklist Domain</a> (manual, dari panel, atau
+  otomatis oleh relay-autopurge). <b>Ditahan (HOLD)</b> = email ada di antrian, lepas/hapus dari menu <a href="/antrian?queue=hold">Antrian</a>.</div>
+{% endblock %}

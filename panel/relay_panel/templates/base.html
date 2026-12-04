@@ -20,7 +20,7 @@
       <span><b>Panel Relay</b><small>{{ request.url.hostname }}</small></span>
     </a>
     {% set groups = [
-      ("Monitoring", [("/", "Ringkasan", "grid"), ("/gagal", "Tidak Terkirim", "mail-x"),
+      ("Monitoring", [("/", "Ringkasan", "grid"), ("/gagal", "Tidak Terkirim", "mail-x"), ("/ditolak", "Ditolak Relay", "ban"),
                       ("/antrian", "Antrian", "layers"), ("/log", "Log Email", "search")]),
       ("Kontrol", [("/pengirim", "Pengirim & Blokir", "user-shield"), ("/blocklist", "Blocklist Domain", "ban"),
                    ("/rspamd", "Rspamd", "shield")]),

@@ -78,7 +78,7 @@ def fmt_size(n):
 
 STATUS_LABEL = {"sent": "Terkirim", "deferred": "Ditunda", "bounced": "Bounce", "expired": "Kedaluwarsa",
                 "deleted": "Dihapus"}
-KIND_LABEL = {"blocklist": "Domain diblokir", "rbl": "RBL", "relay_ditolak": "Relay ditolak",
+KIND_LABEL = {"blocklist": "Tujuan diblokir", "rbl": "RBL", "relay_ditolak": "Relay ditolak",
               "header_check": "Header check", "pengirim_diblokir": "Pengirim diblokir",
               "rspamd": "Spam (rspamd)", "ratelimit": "Ratelimit", "hold": "Ditahan (HOLD)",
               "lainnya": "Lainnya"}
@@ -464,6 +464,69 @@ def csv_safe(v):
     return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
 
 
+# ---------- Ditolak relay (tidak pernah masuk antrian / ditahan) ----------
+def ditolak_query(request):
+    q = getattr(request, "query_params", request)
+    start, end, dari, sampai = parse_range(request, default_days=7)
+    where, args = ["r.ts>=?", "r.ts<?"], [start, end]
+    if q.get("jenis") in KIND_LABEL:
+        where.append("r.kind=?")
+        args.append(q["jenis"])
+    if q.get("pengirim"):
+        where.append("r.sender LIKE ? ESCAPE '\\'")
+        args.append(like(q["pengirim"].strip().lower()))
+    if q.get("q"):
+        where.append("(r.rcpt LIKE ? ESCAPE '\\' OR r.client_ip=?)")
+        args += [like(q["q"].strip().lower()), q["q"].strip()]
+    return " AND ".join(where), args, {"dari": dari, "sampai": sampai, "jenis": q.get("jenis", ""),
+                                       "pengirim": q.get("pengirim", ""), "q": q.get("q", "")}
+
+
+@app.get("/ditolak", response_class=HTMLResponse)
+def ditolak(request: Request):
+    s = session(request)
+    c = conn()
+    where, args, f = ditolak_query(request)
+    base = "FROM rejects r WHERE " + where
+    total = c.execute("SELECT COUNT(*) " + base, args).fetchone()[0]
+    pg = page_no(request)
+    rows = c.execute("SELECT r.* " + base + " ORDER BY r.ts DESC LIMIT ? OFFSET ?",
+                     args + [PAGE, (pg - 1) * PAGE]).fetchall()
+    by_kind = c.execute("SELECT r.kind, COUNT(*) n " + base + " GROUP BY r.kind ORDER BY n DESC", args).fetchall()
+    by_snd = c.execute("SELECT r.sender, COUNT(*) n " + base + " GROUP BY r.sender ORDER BY n DESC LIMIT 10",
+                       args).fetchall()
+    by_dom = c.execute("SELECT substr(r.rcpt, instr(r.rcpt,'@')+1) dom, COUNT(*) n " + base +
+                       " AND r.rcpt != '' GROUP BY dom ORDER BY n DESC LIMIT 10", args).fetchall()
+    return render(request, "ditolak.html", s, rows=rows, total=total, page=pg, pages=(total + PAGE - 1) // PAGE,
+                  f=f, by_kind=by_kind, by_snd=by_snd, by_dom=by_dom, qs=request.url.query)
+
+
+@app.get("/ditolak.csv")
+def ditolak_csv(request: Request):
+    s = session(request)
+    c = conn()
+    where, args, f = ditolak_query(request)
+    rows = c.execute("SELECT r.ts, r.kind, r.sender, r.rcpt, r.code, r.client_ip, r.reason, r.qid FROM rejects r "
+                     "WHERE " + where + " ORDER BY r.ts LIMIT 200000", args)
+    actions.audit(c, s["username"], client_ip(request), "unduh_csv", "ditolak relay %s..%s" % (f["dari"], f["sampai"]),
+                  {"ok": True, "message": ""})
+
+    def gen():
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["waktu", "jenis", "pengirim", "penerima", "kode", "ip_klien", "alasan", "queue_id"])
+        yield buf.getvalue()
+        for r in rows:
+            buf.seek(0)
+            buf.truncate()
+            w.writerow([csv_safe(v) for v in (fmt_ts(r[0]), KIND_LABEL.get(r[1], r[1]), r[2], r[3], r[4], r[5],
+                                              r[6], r[7] or "")])
+            yield buf.getvalue()
+    name = "ditolak-relay-%s_%s.csv" % (f["dari"], f["sampai"])
+    return StreamingResponse(gen(), media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": 'attachment; filename="%s"' % name})
+
+
 @app.get("/gagal.csv")
 def gagal_csv(request: Request):
     s = session(request)
@@ -643,9 +706,8 @@ def pengirim(request: Request):
         "SELECT sender, COUNT(*) n, MAX(ts) last FROM rspamd WHERE ts>=? AND symbols LIKE '%RATELIMIT%' "
         "GROUP BY sender ORDER BY n DESC LIMIT 20", (now - 7 * 86400,)).fetchall()
     blocked = c.execute(
-        "SELECT kind, sender, COUNT(*) n, MAX(ts) last, MAX(reason) reason FROM rejects WHERE ts>=? AND kind IN "
-        "('pengirim_diblokir','hold','header_check','rspamd') GROUP BY kind, sender ORDER BY last DESC LIMIT 50",
-        (now - 7 * 86400,)).fetchall()
+        "SELECT kind, sender, COUNT(*) n, COUNT(DISTINCT rcpt) u, MAX(ts) last, MAX(reason) reason FROM rejects "
+        "WHERE ts>=? GROUP BY kind, sender ORDER BY n DESC LIMIT 50", (now - 7 * 86400,)).fetchall()
     held = Counter(i["sender"] for i in sysinfo.queue()["items"] if i["queue"] == "hold")
     f2b = sysinfo.cached("f2b", 30, lambda: actions.run(["f2b", "status"]))
     if not f2b.get("ok"):

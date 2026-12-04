@@ -9,7 +9,7 @@
   {{ kpi('/log?status=sent', 'check-circle', 'good', '{:,}'.format(counts.get('sent', 0)).replace(',', '.'), 'Terkirim') }}
   {{ kpi('/gagal', 'bounce', 'bad' if bounce_pct >= 3 else 'warn' if fails else 'good', fails, 'Bounce / kedaluwarsa', '%.1f%% dari email selesai' % bounce_pct) }}
   {{ kpi('/antrian?queue=deferred', 'clock', 'warn' if counts.get('deferred', 0) else 'good', counts.get('deferred', 0), 'Percobaan ditunda', 'dicoba ulang otomatis') }}
-  {{ kpi('/pengirim', 'ban', 'violet', rejects.values() | sum, 'Ditolak di relay', 'blocklist, spam, ratelimit') }}
+  {{ kpi('/ditolak?dari=' ~ (now | ts)[:10], 'ban', 'violet', rejects.values() | sum, 'Ditolak di relay', 'blocklist, spam, ratelimit') }}
   {{ kpi('/antrian', 'layers', 'warn' if qtotal > 50 else 'info', qtotal, 'Antrian sekarang', ('tertua ' ~ (oldest | age)) if oldest else 'kosong') }}
   {{ kpi('/antrian?queue=hold', 'pause', 'bad' if qcount.get('hold') else 'accent', qcount.get('hold', 0), 'Ditahan (hold)', 'menunggu keputusan admin' if qcount.get('hold') else 'tidak ada') }}
 </section>
