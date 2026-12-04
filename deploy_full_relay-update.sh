@@ -103,7 +103,7 @@ PY
     [ -z "${RL_EXEMPT+x}" ] && [ -n "$CUR_RL_EX" ] && RL_EXEMPT="$CUR_RL_EX" && echo ">> RL_EXEMPT dari server: $RL_EXEMPT"
   fi
   ask RL_DEFAULT    "Batas email/jam per pengirim"   "${CUR_RL_DEFAULT:-300}"
-  ask RSPAMD_REJECT "Skor reject (mode enforce)"     "15"
+  ask RSPAMD_REJECT "Skor reject (mode enforce)"     "10"
   ask_manual RL_OVERRIDES "Batas khusus per alamat, mis. 'cs@domain.tld=500' (kosongkan bila tidak ada)" optional
   ask_manual RL_EXEMPT "Pengirim tanpa batas kirim, mis. akun broadcast (pisah spasi, kosongkan bila tidak ada)" optional
   [[ "$RL_DEFAULT" =~ ^[0-9]+$ ]] || { echo "ERROR: RL_DEFAULT harus angka." >&2; exit 1; }

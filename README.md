@@ -146,7 +146,7 @@ lewat (`milter_default_action = accept`).
 | `RL_DEFAULT`    | `300`     | Batas email per jam per pengirim envelope |
 | `RL_OVERRIDES`  | **diisi manual** | Batas khusus, mis. `"cs@domain.tld=500 marketing@domain.tld=100"` |
 | `RL_EXEMPT`     | **diisi manual** | Pengirim tanpa batas kirim (mis. akun broadcast), pisah spasi. Untuk Telegram, isi juga `ALERT_SENDER_EXCLUDE` di `/etc/relay-alert.conf` |
-| `RSPAMD_REJECT` | `15`      | Ambang skor reject pada mode `enforce` |
+| `RSPAMD_REJECT` | `10`      | Ambang skor reject pada mode `enforce` (skor email asli di produksi maks. sekitar 7) |
 
 ### Aturan kustom (`rspamd/rspamd.local.lua`)
 
@@ -160,9 +160,9 @@ Ubah daftar subject/isi di `TEST_SUBJECTS` / `TEST_BODIES`, lalu deploy ulang at
 `rspamadm configtest && systemctl reload rspamd`. Uji:
 `curl -s -H "From: a@b" -H "IP: 10.0.0.5" --data-binary @mail.eml http://127.0.0.1:11333/checkv2 | grep TEST_MAIL_ONLY`.
 
-Default `enforce` (reject skor ≥ 15; di produksi skor email asli maksimal sekitar 7). Untuk relay baru
+Default `enforce` (reject skor ≥ 10; di produksi skor email asli maksimal sekitar 7). Untuk relay baru
 dengan pola kirim yang belum dikenal, boleh mulai `RSPAMD_MODE=observe` beberapa hari, lihat skor di
-web UI, lalu deploy ulang tanpa variabel itu. Kembali ke observasi tanpa deploy: ubah `reject = 15;`
+web UI, lalu deploy ulang tanpa variabel itu. Kembali ke observasi tanpa deploy: ubah `reject = 10;`
 menjadi `reject = null;` di `/etc/rspamd/local.d/actions.conf`, lalu `systemctl reload rspamd`.
 
 - Semua port rspamd (11332/11333/11334) hanya di `127.0.0.1`; script berhenti bila tidak.
