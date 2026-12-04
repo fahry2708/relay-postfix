@@ -20,9 +20,9 @@
   {% else %}{{ empty('Belum ada aksi.', 'history') }}{% endif %}
 </section>
 <div class="grid2">
-  <section class="card"><div class="card-head"><h2>Hapus otomatis kotak masuk penuh</h2></div>
+  <section class="card"><div class="card-head"><h2>Pembersihan otomatis (relay-autopurge)</h2></div>
     {% if purge %}<pre class="log">{% for l in purge %}{{ l }}
-{% endfor %}</pre>{% else %}{{ empty('Belum ada email yang dihapus otomatis.', 'check-circle') }}{% endif %}</section>
+{% endfor %}</pre>{% else %}{{ empty('Belum ada email yang dihapus atau tujuan yang diblokir otomatis.', 'check-circle') }}{% endif %}</section>
   <section class="card"><div class="card-head"><h2>Alert lokal</h2></div>
     {% if alerts %}<pre class="log">{% for l in alerts %}{{ l }}
 {% endfor %}</pre>{% else %}{{ empty('Tidak ada. Alert dikirim ke Telegram.', 'check-circle') }}{% endif %}</section>

@@ -18,7 +18,7 @@ POSTFIX_DIR = _env("POSTFIX_DIR", "/etc/postfix")
 RSPAMD_LOCAL_DIR = _env("RSPAMD_LOCAL_DIR", "/etc/rspamd/local.d")
 METRICS_PROM = _env("METRICS_PROM", "/var/lib/prometheus/node-exporter/relay.prom")
 ALERT_LOG = _env("ALERT_LOG", "/var/log/relay-alert.log")
-PURGE_LOG = _env("PURGE_LOG", "/var/log/relay-fullbox-purge.log")
+PURGE_LOG = _env("PURGE_LOG", "/var/log/relay-autopurge.log")
 
 SESSION_HOURS = int(_env("SESSION_HOURS", "12"))
 SECURE_COOKIE = _env("SECURE_COOKIE", "1") == "1"

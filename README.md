@@ -31,7 +31,7 @@ cd /root/relay-postfix
 ```
 
 Jalankan script **dari folder repo** (atau dengan path lengkapnya), karena `recipient_blocklist.txt`
-dan `relay-fullbox-purge.sh` dibaca dari folder yang sama dengan `deploy_full_relay-update.sh`.
+dan `relay-autopurge` dibaca dari folder yang sama dengan `deploy_full_relay-update.sh`.
 Kalau script disalin sendirian, kedua fitur itu dilewati.
 
 Update ke versi terbaru lalu deploy ulang (aman, script idempotent):
@@ -65,7 +65,8 @@ sudo NONINTERACTIVE=1 RELAY_IPS="192.0.2.10 192.0.2.11" \
 | `DKIM_SELECTOR` | **diisi manual**; kosong = relay tidak menandatangani          |
 | `DKIM_DOMAIN`   | sama dengan `DOMAIN`                                           |
 | `DKIM_KEY_PATH` | **wajib diisi manual** bila `DKIM_SELECTOR` diisi (private key PEM) |
-| `FULLBOX_MAX_AGE` | `6` jam; hapus deferred kotak masuk penuh, `0` = nonaktif |
+| `AUTOPURGE_MAX_AGE` | `6` jam; deferred selama ini dibersihkan (lihat Pembersihan otomatis), `0` = nonaktif |
+| `AUTOPURGE_BLOCK_DAYS` | `30` hari; masa blokir otomatis sebelum dicabut |
 
 `MYNETWORKS` default hanya berisi jaringan private. Bila mailbox server upstream memakai
 IP publik, tambahkan IP-nya (`/32`) saat deploy, kalau tidak relay akan menolak mail darinya.
@@ -111,18 +112,27 @@ Domain yang hidup lagi: hapus dari `recipient_blocklist.txt` **dan** dari
 Alamat Gmail/Yahoo yang tidak ada (`550 5.1.1`) jangan diblok per alamat di sini; laporkan ke
 pemilik aplikasi pengirim supaya alamat itu ditandai tidak valid.
 
-## Hapus deferred kotak masuk penuh
+## Pembersihan otomatis deferred (relay-autopurge)
 
-`relay-fullbox-purge.sh` (dipasang ke `/usr/local/bin`, cron `/etc/cron.d/relay-fullbox-purge` tiap 15 menit)
-menghapus email deferred yang **semua** penerimanya gagal karena kotak masuk penuh
-(mis. Gmail `452 4.2.2 ... out of storage space`, `mailbox full`, `over quota`) dan sudah antre
-lebih dari `FULLBOX_MAX_AGE` jam (default `6`). Kotak masuk penuh jarang pulih cepat; tanpa ini email
-dicoba ulang sampai `maximal_queue_lifetime` lalu bounce, dan grafik deferred terus naik.
+`relay-autopurge` (dipasang ke `/usr/local/bin`, cron `/etc/cron.d/relay-autopurge` tiap 15 menit) memeriksa
+email deferred yang sudah antre lebih dari `AUTOPURGE_MAX_AGE` jam (default `6`). Per penerima:
 
-- Deferred dengan alasan lain (timeout, DNS) atau penerima campuran tidak disentuh.
-- Yang dihapus dicatat di `/var/log/relay-fullbox-purge.log`; pengirim tidak menerima bounce.
-- Cek dulu tanpa menghapus: `DRY_RUN=1 MAX_AGE_HOURS=6 relay-fullbox-purge.sh`.
-- Ubah batas jam: deploy ulang dengan `FULLBOX_MAX_AGE=<jam>`; `FULLBOX_MAX_AGE=0` mematikan cron.
+| Alasan tertunda | Tindakan |
+|---|---|
+| Domain tidak ada / DNS gagal (`Host or domain name not found`, nullMX) | hapus + **blokir domain** (DNS dicek ulang; bila ternyata hidup, tidak disentuh) |
+| Server tujuan tidak bisa dihubungi (timeout, refused, no route) | hapus + **blokir alamat** |
+| Kotak masuk penuh (`452 4.2.2`, quota) | hapus saja |
+| Reputasi IP relay (`4.7.x`), rate limit, alasan lain | tidak disentuh |
+
+- Email hanya dihapus bila **semua** penerimanya masuk tiga kategori pertama; pengirim tidak menerima bounce.
+- Blokir otomatis ditulis ke `recipient_blocklist` di bawah `# auto-purge <tgl> expire=<tgl>` dan **dicabut sendiri
+  setelah `AUTOPURGE_BLOCK_DAYS` hari** (default 30). Blokir manual tidak pernah dicabut otomatis.
+- Pengaman: Gmail/Yahoo/Outlook dkk. tidak pernah diblokir; bila satu putaran ingin memblokir > 25 domain atau
+  > 100 alamat, pemblokiran dibatalkan (tanda DNS/jaringan relay sendiri bermasalah) dan dicatat `PENGAMAN`.
+- Log: `/var/log/relay-autopurge.log` (juga di panel, menu Riwayat Aksi). Coba tanpa mengubah apa pun:
+  `DRY_RUN=1 relay-autopurge`.
+- Ubah: deploy ulang dengan `AUTOPURGE_MAX_AGE=<jam>` / `AUTOPURGE_BLOCK_DAYS=<hari>`; `AUTOPURGE_MAX_AGE=0`
+  mematikan. Menggantikan `relay-fullbox-purge.sh` (cron lama dihapus saat deploy).
 
 ## Filter spam keluar (Rspamd)
 
@@ -215,10 +225,10 @@ melihat IP upstream. Pertahanannya:
   dan penolakan spam/policy, karena alamatnya masih hidup. Alamat yang belakangan berhasil
   terkirim otomatis keluar dari daftar.
 - Jalankan manual: `/usr/local/bin/relay-deadlist.sh` (sekitar 1-2 menit).
-- Email "kotak masuk penuh" yang dihapus `relay-fullbox-purge.sh` setelah 6 jam tidak tercatat
+- Email yang dihapus `relay-autopurge` setelah 6 jam tidak tercatat
   sebagai expired, jadi alamatnya hanya masuk daftar ini bila sebelumnya pernah bounce `mailbox_penuh`.
-  Lihat [Hapus deferred kotak masuk penuh](#hapus-deferred-kotak-masuk-penuh); yang dihapus ada di
-  `/var/log/relay-fullbox-purge.log`.
+  Lihat [Pembersihan otomatis](#pembersihan-otomatis-deferred-relay-autopurge); yang dihapus ada di
+  `/var/log/relay-autopurge.log`.
 
 ## Panel Relay (dashboard + aksi)
 

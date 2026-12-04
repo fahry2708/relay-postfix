@@ -1,0 +1,244 @@
+#!/usr/bin/python3 -I
+"""relay-autopurge: bersihkan email deferred yang sudah lama dan blokir tujuan yang mati.
+
+Dijalankan cron (/etc/cron.d/relay-autopurge) tiap 15 menit. Untuk email deferred yang sudah antre
+>= MAX_AGE_HOURS (default 6), per penerima dilihat alasan tertundanya:
+
+  domain mati   (Host or domain name not found, nullMX, ...) -> hapus + blokir DOMAIN
+                 (DNS dicek ulang dulu; bila ternyata hidup, tidak diblokir dan tidak dihapus)
+  tak terhubung (Connection timed out/refused, No route, ...) -> hapus + blokir ALAMAT
+  kotak penuh   (452 4.2.2, quota, mailbox full)              -> hapus saja
+  lainnya       (mis. 4.7.x reputasi IP relay, rate limit)    -> tidak disentuh
+
+Email hanya dihapus bila SEMUA penerimanya masuk tiga kategori pertama.
+Blokir otomatis ditulis ke /etc/postfix/recipient_blocklist di bawah komentar
+"# auto-purge <tgl> expire=<tgl>" dan dicabut sendiri setelah BLOCK_DAYS hari (default 30).
+
+Pengaman: domain penyedia besar tidak pernah diblokir; bila satu putaran ingin memblokir lebih
+dari MAX_BLOCK_DOMAINS domain / MAX_BLOCK_ADDRS alamat, pemblokiran dibatalkan (tanda DNS/jaringan
+relay sendiri bermasalah) dan email tidak dihapus.
+
+Env: MAX_AGE_HOURS (6), BLOCK_DAYS (30), MAX_BLOCK_DOMAINS (25), MAX_BLOCK_ADDRS (100),
+     DRY_RUN=1 (hanya tampilkan), LOG (/var/log/relay-autopurge.log)
+"""
+import datetime
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+MAX_AGE = float(os.environ.get("MAX_AGE_HOURS", "6")) * 3600
+BLOCK_DAYS = int(os.environ.get("BLOCK_DAYS", "30"))
+MAX_BLOCK_DOMAINS = int(os.environ.get("MAX_BLOCK_DOMAINS", "25"))
+MAX_BLOCK_ADDRS = int(os.environ.get("MAX_BLOCK_ADDRS", "100"))
+DRY_RUN = os.environ.get("DRY_RUN") == "1"
+LOG = os.environ.get("LOG", "/var/log/relay-autopurge.log")
+BLOCKLIST = os.environ.get("BLOCKLIST", "/etc/postfix/recipient_blocklist")
+LOCK = os.environ.get("LOCK", "/run/relay-panel-action.lock")   # sama dengan panel: tidak bentrok menulis map
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
+
+PROTECTED = {"gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.id", "ymail.com", "outlook.com",
+             "hotmail.com", "live.com", "msn.com", "icloud.com", "me.com", "aol.com", "proton.me",
+             "protonmail.com", "zoho.com"}
+RE_DOMAIN = re.compile(r"^(?=.{4,253}\Z)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
+RE_ADDR = re.compile(r"^[a-z0-9._%+=-]{1,64}@[a-z0-9.-]{4,253}\Z")
+RE_AUTO = re.compile(r"^# auto-purge (\S+) expire=(\d{4}-\d{2}-\d{2})")
+
+DEAD_DOMAIN = ("host or domain name not found", "name service error", "nullmx", "does not accept mail",
+               "domain not found", "no mx", "mx record")
+UNREACHABLE = ("connection timed out", "connection refused", "no route to host", "network is unreachable",
+               "host is unreachable", "lost connection with", "conversation with")
+FULL = ("4.2.2", "out of storage", "mailbox full", "mailbox is full", "over quota", "quota exceeded",
+        "insufficient system storage")
+NEVER = ("4.7.", "5.7.", "rate", "too many", "try again later", "reputation", "spam", "policy", "blocked",
+         "temporarily deferred", "unsolicited", "throttl")
+
+
+def log(msg):
+    line = "%s %s" % (time.strftime("%F %T"), msg)
+    if DRY_RUN:
+        print("DRY_RUN " + line)
+        return
+    try:
+        with open(LOG, "a") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        print(line)
+
+
+def run(cmd, input_text=None, timeout=120):
+    r = subprocess.run(cmd, input=input_text, capture_output=True, text=True, timeout=timeout, env=ENV)
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def classify(reason):
+    r = (reason or "").lower()
+    if any(w in r for w in NEVER):
+        return None
+    if any(w in r for w in DEAD_DOMAIN):
+        return "domain"
+    if any(w in r for w in UNREACHABLE):
+        return "unreachable"
+    if any(w in r for w in FULL):
+        return "full"
+    return None
+
+
+def domain_dead(domain):
+    """Cek ulang DNS: mati bila NXDOMAIN/SERVFAIL, atau tidak punya MX maupun A/AAAA."""
+    rc, out = run(["dig", "+time=4", "+tries=2", domain, "MX"], timeout=20)
+    st = re.search(r"status: ([A-Z]+)", out)
+    if not st:
+        return False                              # resolver tidak menjawab: jangan memutuskan
+    if st.group(1) in ("NXDOMAIN", "SERVFAIL"):
+        return True
+    if st.group(1) != "NOERROR":
+        return False
+    for t in ("MX", "A", "AAAA"):
+        rc, out = run(["dig", "+short", "+time=4", "+tries=2", domain, t], timeout=20)
+        if out.strip():
+            return False
+    return True
+
+
+def key_of(line):
+    s = line.strip()
+    return None if not s or s.startswith("#") else s.split()[0].lower()
+
+
+def rewrite_blocklist(add_domains, add_addrs, today):
+    """Hapus blok auto-purge yang kedaluwarsa, tambahkan entri baru. Kembalikan (ditambah, dicabut)."""
+    with open(BLOCKLIST) as fh:
+        lines = fh.read().splitlines()
+    out, removed, cur_expired = [], [], False
+    for ln in lines:
+        m = RE_AUTO.match(ln)
+        if m:
+            cur_expired = m.group(2) <= today
+            if cur_expired:
+                continue
+        elif ln.startswith("#") or not ln.strip():
+            cur_expired = False
+        elif cur_expired:
+            removed.append(key_of(ln))
+            continue
+        out.append(ln)
+    # buang header auto-purge yang tidak lagi punya entri
+    cleaned = []
+    for i, ln in enumerate(out):
+        if RE_AUTO.match(ln):
+            nxt = next((x for x in out[i + 1:] if x.strip()), "")
+            if not nxt or nxt.startswith("#"):
+                continue
+        cleaned.append(ln)
+    have = {key_of(l) for l in cleaned}
+    new_d = [d for d in sorted(add_domains) if d not in have]
+    new_a = [a for a in sorted(add_addrs) if a not in have and a.rsplit("@", 1)[1] not in have]
+    if new_d or new_a:
+        exp = (datetime.date.today() + datetime.timedelta(days=BLOCK_DAYS)).isoformat()
+        cleaned.append("# auto-purge %s expire=%s (relay-autopurge: deferred >= %dh)" % (
+            today, exp, MAX_AGE // 3600))
+        cleaned += ["%-24s REJECT 5.1.2 Recipient domain blocked (dead/bot domain)" % d for d in new_d]
+        cleaned += ["%-40s REJECT 5.1.1 Recipient address blocked (unreachable)" % a for a in new_a]
+    if cleaned == lines:
+        return [], []
+    if DRY_RUN:
+        return new_d + new_a, removed
+    st = os.stat(BLOCKLIST)
+    with open(BLOCKLIST + ".bak-autopurge", "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(BLOCKLIST), prefix=".autopurge-")
+    with os.fdopen(fd, "w") as fh:
+        fh.write("\n".join(cleaned) + "\n")
+    os.chmod(tmp, st.st_mode & 0o777)
+    os.chown(tmp, st.st_uid, st.st_gid)
+    os.replace(tmp, BLOCKLIST)
+    rc, msg = run(["postmap", "hash:" + BLOCKLIST])
+    if rc:
+        os.replace(BLOCKLIST + ".bak-autopurge", BLOCKLIST)
+        run(["postmap", "hash:" + BLOCKLIST])
+        log("ERROR postmap gagal, blocklist dikembalikan: %s" % msg[:200])
+        return [], []
+    return new_d + new_a, removed
+
+
+def main():
+    rc, out = run(["postqueue", "-j"], timeout=120)
+    if rc:
+        log("ERROR postqueue -j gagal: %s" % out[:200])
+        return 1
+    now = time.time()
+    today = datetime.date.today().isoformat()
+    candidates = []        # (qid, sender, [(rcpt, kategori)])
+    for line in out.splitlines():
+        try:
+            j = json.loads(line)
+        except ValueError:
+            continue
+        if j.get("queue_name") != "deferred" or now - j.get("arrival_time", now) < MAX_AGE:
+            continue
+        rc_list = []
+        for r in j.get("recipients", []):
+            cat = classify(r.get("delay_reason", ""))
+            if not cat:
+                rc_list = None
+                break
+            rc_list.append(((r.get("address") or "").lower(), cat))
+        if rc_list:
+            candidates.append((j["queue_id"], (j.get("sender") or "").lower(), rc_list))
+
+    # domain yang akan diblokir: cek ulang DNS
+    dom_check = {a.rsplit("@", 1)[-1] for _, _, rl in candidates for a, c in rl if c == "domain" and "@" in a}
+    dead = {d for d in dom_check if RE_DOMAIN.match(d) and d not in PROTECTED and domain_dead(d)}
+    addrs = {a for _, _, rl in candidates for a, c in rl
+             if c == "unreachable" and RE_ADDR.match(a) and a.rsplit("@", 1)[1] not in PROTECTED}
+
+    guard = len(dead) > MAX_BLOCK_DOMAINS or len(addrs) > MAX_BLOCK_ADDRS
+    if guard:
+        log("PENGAMAN: %d domain / %d alamat akan diblokir sekaligus (batas %d/%d). Kemungkinan DNS atau "
+            "jaringan relay bermasalah; tidak ada yang diblokir atau dihapus." % (
+                len(dead), len(addrs), MAX_BLOCK_DOMAINS, MAX_BLOCK_ADDRS))
+        dead, addrs = set(), set()
+
+    to_delete = []
+    for qid, sender, rl in candidates:
+        ok = True
+        for a, c in rl:
+            d = a.rsplit("@", 1)[-1]
+            if c == "domain" and d not in dead:
+                ok = False               # DNS ternyata hidup / dilindungi / pengaman aktif
+            if c == "unreachable" and a not in addrs:
+                ok = False
+        if ok and (not guard or all(c == "full" for _, c in rl)):
+            to_delete.append((qid, sender, rl))
+
+    with open(LOCK, "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        added, removed = rewrite_blocklist(dead, addrs, today)
+    if added or removed:
+        run(["postfix", "reload"])
+    for k in added:
+        log("blokir %s (dicabut otomatis setelah %d hari)" % (k, BLOCK_DAYS))
+    for k in removed:
+        log("cabut blokir otomatis kedaluwarsa: %s" % k)
+
+    if to_delete and not DRY_RUN:
+        rc, msg = run(["postsuper", "-d", "-", "deferred"],
+                      input_text="\n".join(q for q, _, _ in to_delete) + "\n")
+        if rc:
+            log("ERROR postsuper gagal: %s" % msg[:200])
+            return 1
+    for qid, sender, rl in to_delete:
+        log("hapus %s from=<%s> %s (deferred >= %dh)" % (
+            qid, sender, " ".join("%s[%s]" % (a, c) for a, c in rl), MAX_AGE // 3600))
+    return 0
+
+
+if __name__ == "__main__":
+    if os.geteuid() != 0 and not DRY_RUN:
+        sys.exit("harus dijalankan sebagai root")
+    sys.exit(main())

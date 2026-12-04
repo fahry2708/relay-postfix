@@ -9,7 +9,8 @@
 #
 # Semua nilai bisa di-override lewat env var: DOMAIN, RELAY_FQDN, RELAY_IPS, MYNETWORKS,
 # RATE_DELAY, ROTATE_CRON, RSPAMD_MODE, RL_MODE, RL_DEFAULT, RL_OVERRIDES, RL_EXEMPT, RSPAMD_REJECT,
-# DKIM_SELECTOR, DKIM_DOMAIN, DKIM_KEY_PATH, SKIP_FIREWALL, FULLBOX_MAX_AGE (jam, 0 = nonaktif).
+# DKIM_SELECTOR, DKIM_DOMAIN, DKIM_KEY_PATH, SKIP_FIREWALL, AUTOPURGE_MAX_AGE (jam, 0 = nonaktif),
+# AUTOPURGE_BLOCK_DAYS (masa blokir otomatis, hari).
 #
 # IP rotasi (RELAY_IPS) dan DKIM SENGAJA tidak punya nilai bawaan: wajib diisi manual
 # saat dijalankan (atau lewat env var), supaya tidak tersimpan di repo.
@@ -593,20 +594,24 @@ ${ROTATE_CRON} root ${ROTATOR} >/dev/null 2>&1
 CRON
 chmod 644 /etc/cron.d/postfix-rotate
 
-# Hapus deferred "kotak masuk penuh" (Gmail 452 4.2.2 dll.) setelah FULLBOX_MAX_AGE jam, tiap 15 menit.
-FULLBOX_MAX_AGE="${FULLBOX_MAX_AGE:-6}"
-FULLBOX_SRC="$(cd "$(dirname "$0")" && pwd)/relay-fullbox-purge.sh"
-if [ "$FULLBOX_MAX_AGE" = "0" ]; then
-  rm -f /etc/cron.d/relay-fullbox-purge
-elif [ -f "$FULLBOX_SRC" ]; then
-  install -m 755 "$FULLBOX_SRC" /usr/local/bin/relay-fullbox-purge.sh
-  cat > /etc/cron.d/relay-fullbox-purge <<CRON
-# hapus deferred "mailbox penuh" yang sudah >= ${FULLBOX_MAX_AGE} jam (log: /var/log/relay-fullbox-purge.log)
-*/15 * * * * root MAX_AGE_HOURS=${FULLBOX_MAX_AGE} /usr/local/bin/relay-fullbox-purge.sh >/dev/null 2>&1
+# relay-autopurge (tiap 15 menit): email deferred >= AUTOPURGE_MAX_AGE jam -> domain mati: hapus + blokir
+# domain; server tak terhubung: hapus + blokir alamat; kotak masuk penuh: hapus. Blokir otomatis dicabut
+# setelah AUTOPURGE_BLOCK_DAYS hari. Menggantikan relay-fullbox-purge.sh (FULLBOX_MAX_AGE masih dihormati).
+AUTOPURGE_MAX_AGE="${AUTOPURGE_MAX_AGE:-${FULLBOX_MAX_AGE:-6}}"
+AUTOPURGE_BLOCK_DAYS="${AUTOPURGE_BLOCK_DAYS:-30}"
+AUTOPURGE_SRC="$(cd "$(dirname "$0")" && pwd)/relay-autopurge"
+rm -f /etc/cron.d/relay-fullbox-purge /usr/local/bin/relay-fullbox-purge.sh
+if [ "$AUTOPURGE_MAX_AGE" = "0" ]; then
+  rm -f /etc/cron.d/relay-autopurge
+elif [ -f "$AUTOPURGE_SRC" ]; then
+  install -m 755 "$AUTOPURGE_SRC" /usr/local/bin/relay-autopurge
+  cat > /etc/cron.d/relay-autopurge <<CRON
+# deferred >= ${AUTOPURGE_MAX_AGE} jam: hapus + blokir tujuan mati ${AUTOPURGE_BLOCK_DAYS} hari (log: /var/log/relay-autopurge.log)
+*/15 * * * * root MAX_AGE_HOURS=${AUTOPURGE_MAX_AGE} BLOCK_DAYS=${AUTOPURGE_BLOCK_DAYS} /usr/local/bin/relay-autopurge >/dev/null 2>&1
 CRON
-  chmod 644 /etc/cron.d/relay-fullbox-purge
+  chmod 644 /etc/cron.d/relay-autopurge
 else
-  echo ">> relay-fullbox-purge.sh tidak ditemukan di samping script, dilewati."
+  echo ">> relay-autopurge tidak ditemukan di samping script, dilewati."
 fi
 
 # ---------- Firewall (ufw) ----------
