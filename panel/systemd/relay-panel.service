@@ -1,0 +1,24 @@
+[Unit]
+Description=Panel Relay - web (127.0.0.1:8088, dibuka lewat nginx)
+After=network.target relay-panel-ingest.service
+
+[Service]
+User=relaypanel
+Group=relaypanel
+SupplementaryGroups=adm
+WorkingDirectory=/opt/relay-panel
+EnvironmentFile=-/etc/relay-panel/env
+ExecStart=/opt/relay-panel/venv/bin/uvicorn relay_panel.web:app --host 127.0.0.1 --port 8088 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-server-header --log-level warning
+Restart=always
+RestartSec=3
+# Aksi root hanya lewat sudo /usr/local/sbin/relay-panel-action (lihat /etc/sudoers.d/relay-panel).
+# PERHATIAN: PrivateDevices, ProtectKernel*, ProtectClock, RestrictNamespaces, RestrictRealtime,
+# RestrictAddressFamilies, LockPersonality, SystemCallFilter, dll. otomatis menyalakan NoNewPrivileges
+# untuk service non-root, sehingga sudo gagal ("no new privileges flag is set"). Jangan ditambahkan di sini.
+# ProtectSystem juga tidak dipakai karena wrapper menulis /etc/postfix.
+PrivateTmp=yes
+ProtectHome=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, csrf %}
+{% block title %}Pengguna{% endblock %}
+{% block subtitle %}Admin: semua aksi · Viewer: hanya melihat dan unduh CSV{% endblock %}
+{% block content %}
+{% if s.role == 'admin' %}
+<section class="card flush">
+  <div class="card-head"><h2>Daftar pengguna</h2><span class="pill plain">{{ users | length }} akun</span></div>
+  <div class="table-wrap"><table class="rows">
+    <thead><tr><th>Pengguna</th><th>Peran</th><th>Status</th><th>Login terakhir</th><th class="num">Aksi</th></tr></thead>
+    <tbody>{% for u in users %}
+      <tr><td><span class="usermini"><span class="avatar sm">{{ u.username[:1] | upper }}</span><b>{{ u.username }}</b></span></td>
+        <td><span class="pill {{ 'accent' if u.role == 'admin' else 'plain' }}">{{ u.role }}</span></td>
+        <td><span class="pill {{ 'bad' if u.disabled else 'good' }}">{{ 'nonaktif' if u.disabled else 'aktif' }}</span></td>
+        <td class="small">{{ u.last_login | ts }}</td>
+        <td class="num">{% if u.username != s.username %}
+          <form method="post" action="/pengguna/aksi" class="inline">{{ csrf(s) }}<input type="hidden" name="username" value="{{ u.username }}">
+            <button name="aksi" value="role" class="sm" data-confirm="Ubah peran {{ u.username }} menjadi {{ 'viewer' if u.role == 'admin' else 'admin' }}?">Jadikan {{ 'viewer' if u.role == 'admin' else 'admin' }}</button>
+            <button name="aksi" value="nonaktif" class="sm">{{ 'Aktifkan' if u.disabled else 'Nonaktifkan' }}</button>
+            <button name="aksi" value="hapus" class="sm danger" data-confirm="Hapus pengguna {{ u.username }}?">{{ icon('trash') }}</button>
+          </form>
+          <form method="post" action="/pengguna/aksi" class="inline reset-form">{{ csrf(s) }}<input type="hidden" name="username" value="{{ u.username }}">
+            <input type="password" name="password" placeholder="password baru" minlength="10" required class="short sm" autocomplete="new-password" aria-label="password baru {{ u.username }}">
+            <button name="aksi" value="reset" class="sm">{{ icon('key') }}Reset</button>
+          </form>
+        {% else %}<span class="muted small">akun Anda</span>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
+<div class="grid2">
+  {% if s.role == 'admin' %}
+  <section class="card">
+    <div class="card-head"><h2>Tambah pengguna</h2></div>
+    <form method="post" action="/pengguna/aksi" class="form-stack">{{ csrf(s) }}
+      <label>Username<input name="username" required pattern="[a-z0-9._\-]{3,32}" placeholder="mis. tim.depa"></label>
+      <label>Password awal (min. 10 karakter)<input type="password" name="password" required minlength="10" autocomplete="new-password"></label>
+      <label>Peran<select name="role"><option value="viewer">Viewer: lihat dan unduh saja</option><option value="admin">Admin: semua aksi</option></select></label>
+      <button name="aksi" value="tambah" class="primary">{{ icon('plus') }}Tambah pengguna</button>
+    </form>
+  </section>
+  {% endif %}
+  <section class="card">
+    <div class="card-head"><h2>Ganti password saya</h2></div>
+    <form method="post" action="/pengguna/aksi" class="form-stack">{{ csrf(s) }}
+      <label>Password lama<input type="password" name="lama" required autocomplete="current-password"></label>
+      <label>Password baru (min. 10 karakter)<input type="password" name="baru" required minlength="10" autocomplete="new-password"></label>
+      <label>Ulangi password baru<input type="password" name="ulang" required minlength="10" autocomplete="new-password"></label>
+      <button name="aksi" value="password_saya" class="primary">{{ icon('key') }}Simpan password</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

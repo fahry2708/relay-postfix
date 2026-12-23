@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, pager, status, empty %}
+{% block title %}Log Email{% endblock %}
+{% block subtitle %}Cari email yang lewat relay · data disimpan 30 hari{% endblock %}
+{% block content %}
+<form class="card filters" method="get">
+  <div class="toolbar">
+    <label class="grow">Cari<input name="q" value="{{ f.q }}" placeholder="alamat, queue ID, subject, message-id, IP login" autofocus></label>
+    <label>Pengirim<input name="pengirim" value="{{ f.pengirim }}"></label>
+    <label>Status<select name="status"><option value="">Semua status</option>
+      {% for v, l in [('sent', 'Terkirim'), ('deferred', 'Pernah ditunda'), ('bounced', 'Bounce'), ('expired', 'Kedaluwarsa'),
+                      ('deleted', 'Dihapus'), ('ditolak', 'Ditolak relay'), ('hold', 'Ditahan')] %}
+        <option value="{{ v }}" {{ 'selected' if f.status == v }}>{{ l }}</option>{% endfor %}</select></label>
+    <label>IP keluar<select name="ip"><option value="">Semua IP</option>
+      {% for t in transports %}<option value="{{ t }}" {{ 'selected' if f.ip == t }}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Dari<input type="date" name="dari" value="{{ f.dari }}"></label>
+    <label>Sampai<input type="date" name="sampai" value="{{ f.sampai }}"></label>
+    <button class="primary">{{ icon('search') }}Cari</button>
+  </div>
+</form>
+
+<section class="card flush">
+  <div class="card-head"><h2>{{ '{:,}'.format(total).replace(',', '.') }} email</h2><span class="hint">Tekan <span class="pill plain">/</span> di mana saja untuk mencari cepat</span></div>
+  {% if msgs %}
+  <div class="table-wrap"><table class="rows">
+    <thead><tr><th>Waktu</th><th>Pengirim &amp; subject</th><th>Penerima &amp; hasil</th><th>Queue ID</th></tr></thead>
+    <tbody>
+    {% for m in msgs %}
+      <tr>
+        <td class="nowrap"><a href="/log/{{ m.id }}">{{ m.ts | ts }}</a></td>
+        <td><span class="cell-main">{{ m.sender or '–' }}</span>
+          <span class="cell-sub">{{ (m.subject | subject | truncate(90)) or 'Tanpa subject' }}{% if m.auth_ip %} · login {{ m.auth_ip }}{% endif %}</span></td>
+        <td>
+          {% for d in dl[m.id][:3] %}<div><span class="mono">{{ d.rcpt }}</span> {{ status(d.status) }} <span class="muted small">{{ d.transport }}</span></div>{% endfor %}
+          {% if dl[m.id] | length > 3 %}<span class="muted small">+{{ dl[m.id] | length - 3 }} penerima lain</span>{% endif %}
+          {% if not dl[m.id] %}<span class="pill st-{{ m.status or 'queue' }}">{{ {'ditolak': 'Ditolak relay', 'hold': 'Ditahan'}.get(m.status, 'Belum ada hasil') }}</span>{% endif %}
+        </td>
+        <td><a class="mono" href="/log/{{ m.id }}">{{ m.qid }}</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {{ pager(page, pages, qs) }}
+  {% else %}{{ empty('Tidak ada email yang cocok dengan pencarian ini.', 'search') }}{% endif %}
+</section>
+<p class="small muted">Subject tercatat untuk email yang masuk setelah panel dipasang.</p>
+{% endblock %}

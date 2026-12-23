@@ -1,0 +1,7 @@
+# Daftar domain tujuan mati/bot yang ditolak di relay (port 25 dan 587).
+# Satu domain per baris; baris kosong dan '#' diabaikan.
+# Saat deploy, domain yang belum ada ditambahkan ke /etc/postfix/recipient_blocklist
+# (isi yang sudah ada di server tidak ditimpa/dihapus).
+# Hanya masukkan domain yang sudah dicek: `dig <domain> A` -> status NXDOMAIN, atau domain bot.
+# Daftar milik server sendiri disimpan di server, tidak di repo. Contoh:
+# domain-mati.example

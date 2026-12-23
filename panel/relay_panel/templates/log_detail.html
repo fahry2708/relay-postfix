@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, status, cat, csrf, empty %}
+{% block title %}Email {{ m.qid }}{% endblock %}
+{% block subtitle %}{{ (m.subject | subject) or 'Tanpa subject' }}{% endblock %}
+{% block actions %}<a class="btn" href="/log">{{ icon('arrow-left') }}Log email</a>{% endblock %}
+{% block content %}
+<div class="grid2">
+  <section class="card">
+    <div class="card-head"><h2>Detail email</h2>
+      {% if inq %}<span class="pill q-{{ inq.queue }}">di antrian · {{ inq.age | age }}</span>
+      {% elif m.removed_ts %}<span class="pill good">selesai</span>{% endif %}</div>
+    <dl class="kv">
+      <dt>Masuk relay</dt><dd>{{ m.ts | ts }}</dd>
+      <dt>Pengirim</dt><dd>{{ m.sender or '–' }}</dd>
+      <dt>Subject</dt><dd>{{ (m.subject | subject) or '–' }}</dd>
+      <dt>Message-ID</dt><dd class="mono small">{{ m.message_id or '–' }}</dd>
+      <dt>Dari server</dt><dd>{{ m.client or '–' }} {% if m.client_ip %}<span class="mono muted">[{{ m.client_ip }}]</span>{% endif %}</dd>
+      <dt>IP login pengirim</dt><dd class="mono">{% if m.auth_ip %}<a href="/log?q={{ m.auth_ip }}">{{ m.auth_ip }}</a>{% else %}–{% endif %}</dd>
+      <dt>Ukuran</dt><dd>{{ m.size | size if m.size else '–' }} · {{ m.nrcpt or '–' }} penerima</dd>
+      <dt>Keluar antrian</dt><dd>{{ m.removed_ts | ts }}</dd>
+    </dl>
+    {% if inq and s.role == 'admin' %}
+      <form method="post" action="/antrian/aksi" class="toolbar mt-lg">
+        {{ csrf(s) }}<input type="hidden" name="qid" value="{{ m.qid }}"><input type="hidden" name="back" value="/antrian">
+        <button name="aksi" value="retry">{{ icon('play') }}Kirim ulang</button>
+        {% if inq.queue == 'hold' %}<button name="aksi" value="release">{{ icon('check') }}Lepas tahanan</button>
+        {% else %}<button name="aksi" value="hold">{{ icon('pause') }}Tahan</button>{% endif %}
+        <button name="aksi" value="delete" class="danger" data-confirm="Hapus email {{ m.qid }} dari antrian?">{{ icon('trash') }}Hapus</button>
+      </form>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Pemeriksaan spam (rspamd)</h2></div>
+    {% for r in rsp %}
+      <p><span class="score {{ 'bad' if r.score >= 15 else ('warn' if r.score >= 6) }}">{{ '%.2f' % r.score }}</span>
+        <span class="muted">{% if r.required %}dari batas {{ '%.0f' % r.required }}{% else %}mode observe{% endif %} · aksi <b>{{ r.action }}</b></span></p>
+    {% else %}{{ empty('Tidak ada catatan rspamd untuk email ini.', 'shield') }}{% endfor %}
+    {% if syms %}<table class="simple">{% for name, sc in syms %}<tr><td class="mono">{{ name }}</td>
+      <td class="num {{ 't-bad' if sc > 2 else ('t-warn' if sc > 0 else 't-good') }}">{{ '%+.2f' % sc }}</td></tr>{% endfor %}</table>{% endif %}
+    {% if rej %}<h3>Ditolak / ditahan relay</h3>
+      <ul class="list">{% for r in rej %}<li><span><b>{{ KIND_LABEL.get(r.kind, r.kind) }}</b> · {{ r.reason }}</span><span class="muted nowrap">{{ r.ts | ts }}</span></li>{% endfor %}</ul>{% endif %}
+  </section>
+</div>
+
+<section class="card flush">
+  <div class="card-head"><h2>Riwayat pengiriman</h2></div>
+  {% if dels %}
+  <div class="table-wrap"><table class="rows">
+    <thead><tr><th>Waktu</th><th>Penerima</th><th>Status</th><th>Kategori</th><th>Lewat</th><th>Respons server tujuan</th></tr></thead>
+    <tbody>
+    {% for d in dels %}
+      <tr><td class="nowrap">{{ d.ts | ts }}</td><td class="mono">{{ d.rcpt }}</td><td>{{ status(d.status) }}</td><td>{{ cat(d.category) }}</td>
+        <td><span class="cell-main">{{ d.transport }}</span><span class="cell-sub">{{ d.relay | truncate(40) }}</span></td>
+        <td class="reason">{% if d.dsn %}<span class="mono muted">{{ d.dsn }}</span> {% endif %}{{ d.reason }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}{{ empty('Belum ada percobaan kirim.', 'clock') }}{% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Log asli (mail.log)</h2>{% if raw is none %}<a class="btn sm" href="?raw=1">Tampilkan</a>{% endif %}</div>
+  {% if raw %}<pre class="log">{% for l in raw %}{{ l }}
+{% endfor %}</pre>
+  {% elif raw is not none %}<p class="muted">Baris log sudah tidak ada di file log (sudah dirotasi).</p>
+  {% else %}<p class="muted small">Baris asli Postfix untuk queue ID {{ m.qid }}, untuk analisis lebih detail.</p>{% endif %}
+</section>
+{% endblock %}
