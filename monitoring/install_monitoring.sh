@@ -203,6 +203,11 @@ external_enabled = false
 [log]
 mode = file
 level = warn
+
+# CVE-2026-142621 (CVSS 9.2): RCE lewat SQL expressions (aktif bawaan sejak 13.1).
+# Workaround resmi Grafana; hapus setelah upgrade ke versi yang sudah diperbaiki.
+[feature_toggles]
+sqlExpressions = false
 EOF
 if [ -n "$PUBLIC_DOMAIN" ]; then
   # Tetap listen 127.0.0.1; nginx yang membuka ke publik. Cookie hanya lewat HTTPS.
